@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from env_config import load_zlibrary_env, ENV_FILE
+from env_config import clamp_concurrency, load_zlibrary_env, ENV_FILE
 from Zlibrary import WafBlocked, Zlibrary
 
 BS = chr(92)
@@ -24,9 +24,14 @@ from zlibrary_async_const import (
     ZlibTimeout,
     normalize_domain,
 )
+from zlibrary_download_manager import (
+    DownloadManager,
+    posix_path,
+    resolve_download_target,
+    sanitize_subdir,
+)
 
 ZLIB_TIMEOUT_SECONDS = 90.0
-ZLIB_DOWNLOAD_TIMEOUT_SECONDS = 900.0
 ZLIB_ERROR_STATUS = {
     "login_failed": 401,
     "waf_blocked": 502,
@@ -39,7 +44,15 @@ ZLIB_ERROR_STATUS = {
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
+    application.state.download_manager = DownloadManager(
+        lambda domain: get_zlib_client_for_state(application.state, domain),
+        limit=load_zlibrary_env()["download_concurrency"],
+    )
     yield
+    manager = getattr(application.state, "download_manager", None)
+    if manager is not None:
+        await manager.shutdown()
+        application.state.download_manager = None
     client = getattr(application.state, "zlib_client", None)
     if client is not None:
         await client.close()
@@ -51,6 +64,7 @@ app.state.zlib_client = None
 app.state.zlib_fingerprint = None
 app.state.eapi_client = None
 app.state.eapi_fingerprint = None
+app.state.download_manager = None
 
 INT_QUERY_PARAMS = {"page", "limit", "yearFrom", "yearTo", "count"}
 
@@ -91,22 +105,26 @@ EAPI_READ_ONLY = {
 }
 
 
-async def get_zlib_client(request: Request, domain: str | None = None) -> ZlibClient:
+async def get_zlib_client_for_state(state, domain: str | None = None) -> ZlibClient:
     """Return a client matching the current .env, rebuilding it when they diverge."""
     config = load_zlibrary_env()
     host = normalize_domain(domain or config.get("domain") or DEFAULT_DOMAIN)
     proxies = list(config.get("proxies") or [])
     fingerprint = (host, config["email"], config["password"], tuple(proxies))
 
-    client = request.app.state.zlib_client
-    if client is not None and request.app.state.zlib_fingerprint != fingerprint:
+    client = state.zlib_client
+    if client is not None and state.zlib_fingerprint != fingerprint:
         await client.close()
         client = None
     if client is None:
         client = ZlibClient(proxies=proxies or None, domain=host)
-        request.app.state.zlib_client = client
-        request.app.state.zlib_fingerprint = fingerprint
+        state.zlib_client = client
+        state.zlib_fingerprint = fingerprint
     return client
+
+
+async def get_zlib_client(request: Request, domain: str | None = None) -> ZlibClient:
+    return await get_zlib_client_for_state(request.app.state, domain)
 
 
 def zlib_failure(exc: BaseException) -> JSONResponse:
@@ -249,6 +267,8 @@ class EnvConfigModel(BaseModel):
     zlibrary_password: str
     zlibrary_remix_userid: str
     zlibrary_remix_userkey: str
+    zlibrary_download_dir: str = ""
+    zlibrary_download_concurrency: int = 5
 
 @app.get("/api/settings")
 def get_settings():
@@ -256,7 +276,7 @@ def get_settings():
     return config
 
 @app.post("/api/settings")
-def save_settings(config: EnvConfigModel):
+def save_settings(request: Request, config: EnvConfigModel):
     lines = []
     if ENV_FILE.exists():
         with ENV_FILE.open("r", encoding="utf-8") as f:
@@ -272,15 +292,25 @@ def save_settings(config: EnvConfigModel):
         if not found:
             lines_arr.append(f"{key}={val}\n")
     
+    concurrency = clamp_concurrency(config.zlibrary_download_concurrency)
     update_or_append(lines, "ZLIBRARY_EMAIL", config.zlibrary_email)
     update_or_append(lines, "ZLIBRARY_PASSWORD", config.zlibrary_password)
     update_or_append(lines, "ZLIBRARY_REMIX_USERID", config.zlibrary_remix_userid)
     update_or_append(lines, "ZLIBRARY_REMIX_USERKEY", config.zlibrary_remix_userkey)
+    update_or_append(lines, "ZLIBRARY_DOWNLOAD_DIR", (config.zlibrary_download_dir or "").strip())
+    update_or_append(lines, "ZLIBRARY_DOWNLOAD_CONCURRENCY", str(concurrency))
 
     with ENV_FILE.open("w", encoding="utf-8") as f:
         f.writelines(lines)
-    
-    return {"status": "ok"}
+
+    client = request.app.state.zlib_client
+    if client is not None:
+        client.set_download_dir(config.zlibrary_download_dir)
+    manager = getattr(request.app.state, "download_manager", None)
+    if manager is not None:
+        manager.set_limit(concurrency)
+
+    return {"status": "ok", "download_concurrency": concurrency}
 
 @app.get("/api/scripts")
 def get_scripts():
@@ -454,137 +484,52 @@ async def zlib_eapi(endpoint: str, request: Request, domain: str = None):
 
 
 
-ALLOWED_DL_PREFIX = "/dl/"
-BACKSLASH = chr(92)
-
-
-def posix_path(value) -> str:
-    """Render a filesystem path with forward slashes in API responses."""
-    return str(value).replace(BACKSLASH, "/")
-
-
-
-def resolve_download_target(client: ZlibClient, link: str) -> str:
-    """Accept only a /dl/ entry point on a whitelisted domain, as a url or bare token."""
-    from urllib.parse import urlparse
-
-    from zlibrary_async_const import DOMAIN_CHOICES
-
-    value = (link or "").strip()
-    if not value:
-        raise ZlibConfigError("缺少下载入口")
-
-    if "://" in value:
-        parsed = urlparse(value)
-        host = (parsed.netloc or "").lower()
-        if host not in DOMAIN_CHOICES:
-            raise ZlibConfigError("下载入口域名不在白名单内: %s" % host)
-        if not (parsed.path or "").startswith(ALLOWED_DL_PREFIX):
-            raise ZlibConfigError("只允许 /dl/ 形式的下载入口")
-        return value
-
-    if value.startswith("/"):
-        value = value.lstrip("/")
-    if value.startswith("dl/"):
-        value = value[len("dl/"):]
-    if "/" in value or "\\" in value or ".." in value:
-        raise ZlibConfigError("下载 token 不能包含路径分隔符")
-    return "%s%s%s" % (client.mirror, ALLOWED_DL_PREFIX, value)
-
-
-def sanitize_subdir(raw: str | None) -> str:
-    from zlibrary_booklist_workflow import safe_filename
-
-    name = (raw or "").strip().replace("..", "_")
-    return safe_filename(name) if name else ""
+def _download_manager(request: Request) -> DownloadManager:
+    """The queue lives on app state; the lifespan handler creates it at startup."""
+    manager = getattr(request.app.state, "download_manager", None)
+    if manager is None:
+        manager = DownloadManager(
+            lambda domain: get_zlib_client_for_state(request.app.state, domain),
+            limit=load_zlibrary_env()["download_concurrency"],
+        )
+        request.app.state.download_manager = manager
+    return manager
 
 
 @app.post("/api/zlib/download")
 async def zlib_download(request: Request, payload: dict):
-    client = await get_zlib_client(request, payload.get("domain"))
+    """Queue downloads and return at once; progress comes from /api/zlib/downloads.
 
-    async def call():
-        link = resolve_download_target(client, payload.get("link"))
-        base = client.download_dir
-        sub = sanitize_subdir(payload.get("subdir"))
-        target_dir = (base / sub) if sub else base
+    One entry uses ``link``, a batch uses ``items``. The queue is not capped: the
+    configured concurrency decides how many of them run at the same time.
+    """
+    items = payload.get("items")
+    if items is None:
+        items = [{"link": payload.get("link"), "filename_hint": payload.get("filename_hint")}]
 
-        outcome = await client.download_book(
-            link,
-            dest_dir=target_dir,
-            filename_hint=str(payload.get("filename_hint") or ""),
-        )
-        return {
-            "ok": True,
-            "path": posix_path(outcome["path"]),
-            "bytes": outcome["bytes"],
-            "reused": bool(outcome.get("reused")),
-            "domain": client.domain,
-            **client.diagnostics,
-        }
-
+    manager = _download_manager(request)
+    manager.set_limit(load_zlibrary_env()["download_concurrency"])
     try:
-        return await zlib_call(call(), timeout=ZLIB_DOWNLOAD_TIMEOUT_SECONDS)
+        ids = await manager.enqueue(
+            items,
+            subdir=str(payload.get("subdir") or ""),
+            domain=str(payload.get("domain") or ""),
+        )
     except Exception as exc:
         return zlib_failure(exc)
+    return {"ok": True, "ids": ids, "queued": len(ids), "limit": manager.limit}
 
 
-@app.post("/api/zlib/download/batch")
-async def zlib_download_batch(request: Request, payload: dict):
-    client = await get_zlib_client(request, payload.get("domain"))
-    items = payload.get("items") or []
-    if not isinstance(items, list) or not items:
-        return JSONResponse(
-            status_code=400,
-            content={"ok": False, "error": {"code": "config_error", "message": "items 不能为空", "http_status": 400}},
-        )
-    if len(items) > 50:
-        return JSONResponse(
-            status_code=400,
-            content={"ok": False, "error": {"code": "config_error", "message": "单次最多 50 本", "http_status": 400}},
-        )
+@app.get("/api/zlib/downloads")
+async def zlib_downloads(request: Request):
+    snapshot = await _download_manager(request).snapshot()
+    return {"ok": True, **snapshot}
 
-    base = client.download_dir
-    sub = sanitize_subdir(payload.get("subdir"))
-    target_dir = (base / sub) if sub else base
 
-    async def call():
-        saved = []
-        failed = []
-        skipped = []
-        for entry in items:
-            link = entry.get("link") if isinstance(entry, dict) else str(entry)
-            hint = str(entry.get("filename_hint") or "") if isinstance(entry, dict) else ""
-            try:
-                target = resolve_download_target(client, link)
-            except ZlibConfigError as exc:
-                failed.append({"link": link, "code": exc.code, "message": exc.message})
-                continue
-
-            outcome = await client.download_book(target, dest_dir=target_dir, filename_hint=hint)
-            if outcome.get("reused"):
-                skipped.append({"link": link, "path": posix_path(outcome["path"])})
-            else:
-                saved.append({"link": link, "path": posix_path(outcome["path"]), "bytes": outcome["bytes"]})
-
-            if (await client.get_limits())["daily_remaining"] <= 0:
-                break
-            await asyncio.sleep(1)
-
-        return {
-            "ok": True,
-            "saved": saved,
-            "skipped": skipped,
-            "failed": failed,
-            "domain": client.domain,
-            **client.diagnostics,
-        }
-
-    try:
-        budget = min(3600.0, max(ZLIB_DOWNLOAD_TIMEOUT_SECONDS, 120.0 * len(items)))
-        return await zlib_call(call(), timeout=budget)
-    except Exception as exc:
-        return zlib_failure(exc)
+@app.post("/api/zlib/downloads/clear")
+async def zlib_downloads_clear(request: Request):
+    result = await _download_manager(request).clear_finished()
+    return {"ok": True, **result}
 
 
 def _book_token(href: str) -> str:
