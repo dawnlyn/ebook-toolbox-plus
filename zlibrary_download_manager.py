@@ -1,0 +1,230 @@
+"""Parallel download queue with per-task progress.
+
+Every download entry of the web console goes through this manager: the request
+only queues work, and the download list page reads progress back from here.
+Records live in SQLite so the history survives a restart, while the byte
+counters of running tasks stay in memory and are merged into the snapshot.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlparse
+
+import zlibrary_download_store as store
+from env_config import clamp_concurrency
+from zlibrary_async_const import DOMAIN_CHOICES, ZlibConfigError
+
+ALLOWED_DL_PREFIX = "/dl/"
+MAX_ERROR_LENGTH = 300
+
+
+def posix_path(value) -> str:
+    return str(value).replace("\\", "/")
+
+
+def sanitize_subdir(raw) -> str:
+    from zlibrary_booklist_workflow import safe_filename
+
+    name = (raw or "").strip().replace("..", "_")
+    return safe_filename(name) if name else ""
+
+
+def resolve_download_target(client, link: str) -> str:
+    """Turn a download token or url into an absolute url on the current mirror."""
+    value = (link or "").strip()
+    if not value:
+        raise ZlibConfigError("缺少下载入口")
+
+    if "://" in value:
+        parsed = urlparse(value)
+        host = (parsed.netloc or "").lower()
+        if host not in DOMAIN_CHOICES:
+            raise ZlibConfigError("下载入口域名不在白名单内: %s" % host)
+        if not (parsed.path or "").startswith(ALLOWED_DL_PREFIX):
+            raise ZlibConfigError("只允许 /dl/ 形式的下载入口")
+        return value
+
+    if value.startswith("/"):
+        value = value.lstrip("/")
+    if value.startswith("dl/"):
+        value = value[len("dl/"):]
+    if "/" in value or "\\" in value or ".." in value:
+        raise ZlibConfigError("下载 token 不能包含路径分隔符")
+    return "%s%s%s" % (client.mirror, ALLOWED_DL_PREFIX, value)
+
+
+def _stamp() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+class DownloadManager:
+    """Runs download tasks through a semaphore sized by the configured limit."""
+
+    def __init__(self, resolve_client, db_path=None, limit=5):
+        self._resolve_client = resolve_client
+        self.db_path = Path(db_path) if db_path else store.get_download_db_path()
+        self.limit = clamp_concurrency(limit)
+        self._semaphore = asyncio.Semaphore(self.limit)
+        self._live: dict[int, dict] = {}
+        self._tasks: set = set()
+        self.mark_interrupted()
+
+    def mark_interrupted(self) -> int:
+        """Close records a previous shutdown or crash left in an active state."""
+        rows = store.fetch_downloads(self.db_path, statuses=store.ACTIVE_STATUSES)
+        for row in rows:
+            store.update_download(
+                self.db_path,
+                row["id"],
+                status="failed",
+                error="服务停止时中断",
+                finished_at=_stamp(),
+            )
+        return len(rows)
+
+    def set_limit(self, value) -> int:
+        """Resize the gate; already running tasks keep their slot."""
+        number = clamp_concurrency(value)
+        if number != self.limit:
+            self.limit = number
+            self._semaphore = asyncio.Semaphore(number)
+        return self.limit
+
+    async def enqueue(self, items, *, subdir: str = "", domain: str = "") -> list[int]:
+        if not isinstance(items, (list, tuple)):
+            raise ZlibConfigError("items 必须是列表")
+        if not items:
+            raise ZlibConfigError("items 不能为空")
+
+        created = []
+        for entry in items:
+            if isinstance(entry, dict):
+                link = str(entry.get("link") or "").strip()
+                hint = str(entry.get("filename_hint") or "").strip()
+            else:
+                link = str(entry or "").strip()
+                hint = ""
+            if not link:
+                raise ZlibConfigError("下载入口不能为空")
+
+            record_id = store.insert_download(
+                self.db_path,
+                name=hint,
+                link=link,
+                domain=domain or "",
+                status="queued",
+                created_at=_stamp(),
+            )
+            created.append(record_id)
+            task = asyncio.create_task(self._run(record_id, link, hint, subdir, domain))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        return created
+
+    async def _run(self, record_id: int, link: str, hint: str, subdir: str, domain):
+        state = {"done": 0, "total": 0}
+        try:
+            async with self._semaphore:
+                self._live[record_id] = state
+                store.update_download(self.db_path, record_id, status="downloading")
+                try:
+                    client = await self._resolve_client(domain)
+                    target = resolve_download_target(client, link)
+                    directory = client.download_dir
+                    folder = sanitize_subdir(subdir)
+                    if folder:
+                        directory = directory / folder
+
+                    if await self._quota_exhausted(client):
+                        raise ZlibConfigError("当日下载配额已用尽")
+
+                    outcome = await client.download_book(
+                        target,
+                        dest_dir=directory,
+                        filename_hint=hint,
+                        on_progress=lambda done, total: self._progress(state, done, total),
+                    )
+                    written = int(outcome.get("bytes") or 0)
+                    store.update_download(
+                        self.db_path,
+                        record_id,
+                        status="reused" if outcome.get("reused") else "done",
+                        path=posix_path(outcome.get("path") or ""),
+                        bytes_done=written,
+                        bytes_total=int(outcome.get("total") or written),
+                        finished_at=_stamp(),
+                    )
+                except Exception as exc:
+                    message = getattr(exc, "message", None) or str(exc)
+                    store.update_download(
+                        self.db_path,
+                        record_id,
+                        status="failed",
+                        error=str(message)[:MAX_ERROR_LENGTH],
+                        finished_at=_stamp(),
+                    )
+                finally:
+                    self._live.pop(record_id, None)
+        except asyncio.CancelledError:
+            self._live.pop(record_id, None)
+            store.update_download(
+                self.db_path, record_id, status="failed", error="任务已取消", finished_at=_stamp()
+            )
+            raise
+
+    @staticmethod
+    def _progress(state: dict, done, total) -> None:
+        state["done"] = int(done or 0)
+        if total:
+            state["total"] = int(total)
+
+    @staticmethod
+    async def _quota_exhausted(client) -> bool:
+        try:
+            limits = await client.get_limits()
+        except Exception:
+            return False
+        return int(limits.get("daily_remaining") or 0) <= 0
+
+    async def snapshot(self) -> dict:
+        records = store.fetch_downloads(self.db_path)
+        for record in records:
+            live = self._live.get(record["id"])
+            if live:
+                record["bytes_done"] = live["done"]
+                record["bytes_total"] = live["total"]
+        running = sum(1 for record in records if record["status"] in store.ACTIVE_STATUSES)
+        return {
+            "records": records,
+            "running": running,
+            "limit": self.limit,
+            "download_dir": await self._download_dir(),
+        }
+
+    async def _download_dir(self) -> str:
+        """The current target directory, or empty when no client is available yet."""
+        try:
+            client = await self._resolve_client(None)
+        except Exception:
+            return ""
+        return posix_path(client.download_dir)
+
+    async def clear_finished(self) -> dict:
+        removed = store.clear_finished_downloads(self.db_path)
+        return {"removed": removed, "running": len(self._live)}
+
+    async def wait_all(self) -> None:
+        """Await every queued task; used by the tests and by shutdown."""
+        while self._tasks:
+            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+
+    async def shutdown(self) -> None:
+        """Cancel whatever is still pending; each task records its own cancellation."""
+        tasks = list(self._tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
