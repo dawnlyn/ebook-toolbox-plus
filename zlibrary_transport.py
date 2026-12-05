@@ -1,0 +1,256 @@
+"""HTTP transport for the asynchronous Z-Library client.
+
+The primary path is ``CurlTransport``, which uses ``curl_cffi`` so the TLS and
+HTTP/2 fingerprint matches a desktop browser. A DiamWall 503 response is an
+in-page SHA-1 proof of work and is solved locally by ``zlibrary_diamwall``.
+
+Responses that stay blocked after the proof of work (HTTP 513/517) are served
+by ``BrowserTransport``, which drives a local Chrome through DrissionPage.
+DrissionPage and the browser path are synchronous, so every call into them runs
+inside ``asyncio.to_thread``.
+
+Proxy URLs are supplied by the caller (from the project ``.env``). No proxy
+address is stored in this module, and nothing here writes to the filesystem.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from urllib.parse import urlparse
+
+from zlibrary_async_const import (
+    IMPERSONATE,
+    TIMEOUT_TOTAL,
+    ParseFailed,
+    ZlibConfigError,
+    ZlibError,
+    ZlibTimeout,
+)
+import zlibrary_diamwall as diamwall
+
+WAF_RETRY_STATUSES = (503,)
+BROWSER_STATUSES = (513, 517)
+
+
+def build_proxies(proxies) -> dict | None:
+    """Fold a list of proxy URLs into the mapping curl_cffi expects."""
+    if not proxies:
+        return None
+    if not isinstance(proxies, (list, tuple)):
+        raise ZlibConfigError("proxies must be a list of proxy URLs")
+    first = str(proxies[0]).strip()
+    if not first:
+        return None
+    if "://" not in first:
+        raise ZlibConfigError("proxy entry must include a scheme, e.g. http:// or socks5://")
+    return {"http": first, "https": first}
+
+
+class CurlTransport:
+    """Browser-fingerprinting HTTP transport backed by a reused session."""
+
+    name = "curl"
+
+    def __init__(
+        self,
+        proxies=None,
+        impersonate: str = IMPERSONATE,
+        timeout: float = TIMEOUT_TOTAL,
+        session_factory=None,
+    ):
+        self._proxies = build_proxies(proxies)
+        self._impersonate = impersonate
+        self._timeout = timeout
+        self._session_factory = session_factory
+        self._session = None
+        self.waf_solved = 0
+        self.last_status = None
+        self.used_browser = False
+
+    async def _ensure_session(self):
+        if self._session is not None:
+            return self._session
+        if self._session_factory:
+            self._session = self._session_factory()
+            return self._session
+        from curl_cffi.requests import AsyncSession
+
+        self._session = await AsyncSession(
+            impersonate=self._impersonate,
+            proxies=self._proxies,
+            timeout=self._timeout,
+        ).__aenter__()
+        return self._session
+
+    def _cookie_store(self, session):
+        return getattr(session, "cookies", None)
+
+    def _absorb(self, session, pairs: dict, host: str) -> None:
+        """Write cookies host-only, keeping exactly one entry per name."""
+        store = self._cookie_store(session)
+        if store is None:
+            return
+        for name, value in pairs.items():
+            try:
+                del store[name]
+            except Exception:
+                pass
+            try:
+                store.set(name, value, domain=host, path="/")
+            except TypeError:
+                store.set(name, value)
+
+    async def _request(self, session, url: str, method: str, data, headers):
+        if method.upper() == "POST":
+            return await session.post(url, data=data, headers=headers, timeout=self._timeout)
+        return await session.get(url, headers=headers, timeout=self._timeout)
+
+    async def fetch(self, url: str, *, method: str = "GET", data=None, headers=None) -> dict:
+        session = await self._ensure_session()
+        host = urlparse(url).netloc
+        try:
+            response = await self._request(session, url, method, data, headers)
+        except asyncio.CancelledError:
+            raise ZlibTimeout("请求在完成前被取消: %s" % url)
+        except Exception as exc:  # transport-level failure (DNS, TLS, proxy refused)
+            raise ParseFailed("请求失败 %s: %s" % (url, exc), http_status=None) from exc
+
+        status = getattr(response, "status_code", None)
+        body = getattr(response, "text", "") or ""
+        self.last_status = status
+
+        if status in WAF_RETRY_STATUSES and diamwall.is_challenge(body):
+            self.waf_solved += 1
+            try:
+                spec = diamwall.parse_challenge(body)
+                index, elapsed = diamwall.solve(spec)
+            except ZlibError:
+                raise ParseFailed(
+                    "DiamWall 503 挑战未能本地求解: %s" % url, http_status=status
+                )
+            token_name = spec["token_name"].rstrip("=")
+            time_name = spec["time_name"].rstrip("=")
+            self._absorb(
+                session,
+                {
+                    token_name: spec["challenge"] + str(index),
+                    time_name: "%.3f" % max(elapsed, 0.8),
+                },
+                host,
+            )
+            await asyncio.sleep(0.2)
+            response = await self._request(session, url, method, data, headers)
+            status = getattr(response, "status_code", None)
+            body = getattr(response, "text", "") or ""
+            self.last_status = status
+
+        return {
+            "status": status,
+            "html": body,
+            "cookies": dict(self._cookie_store(session) or {}),
+            "transport": self.name,
+        }
+
+    async def close(self):
+        session, self._session = self._session, None
+        if session is not None and hasattr(session, "__aexit__"):
+            await session.__aexit__(None, None, None)
+        elif session is not None and hasattr(session, "close"):
+            session.close()
+
+
+class BrowserTransport:
+    """Fallback that reads a rendered page from a locally running Chrome."""
+
+    name = "browser"
+
+    def __init__(self, headless: bool = False, timeout: float = TIMEOUT_TOTAL):
+        self._headless = headless
+        self._timeout = timeout
+        self.last_status = None
+        self.used_browser = True
+
+    def _read_sync(self, url: str) -> dict:
+        from DrissionPage import ChromiumPage, ChromiumOptions
+
+        options = ChromiumOptions()
+        if self._headless:
+            options.headless(True)
+        page = ChromiumPage(addr_or_opts=options)
+        try:
+            page.get(url, timeout=self._timeout)
+            html = page.html or ""
+            cookies = {}
+            for cookie in page.cookies():
+                name = cookie.get("name") if isinstance(cookie, dict) else getattr(cookie, "name", None)
+                value = cookie.get("value") if isinstance(cookie, dict) else getattr(cookie, "value", None)
+                if name and value:
+                    cookies[name] = value
+            status = getattr(page, "status", None)
+            self.last_status = status
+            return {"status": status or 200, "html": html, "cookies": cookies, "transport": self.name}
+        finally:
+            page.quit()
+
+    async def fetch(self, url: str, *, method: str = "GET", data=None, headers=None) -> dict:
+        if method.upper() != "GET":
+            raise ZlibConfigError("浏览器通道只用于读取页面，不支持 %s" % method.upper())
+        try:
+            return await asyncio.to_thread(self._read_sync, url)
+        except ZlibError:
+            raise
+        except Exception as exc:
+            raise ParseFailed("浏览器通道取页失败 %s: %s" % (url, exc)) from exc
+
+    async def close(self):
+        return None
+
+
+class Transport:
+    """Curl first, browser when the proof of work is not enough."""
+
+    def __init__(self, proxies=None, impersonate=IMPERSONATE, timeout=TIMEOUT_TOTAL,
+                 session_factory=None, browser_factory=None):
+        self.curl = CurlTransport(
+            proxies=proxies, impersonate=impersonate, timeout=timeout,
+            session_factory=session_factory,
+        )
+        self._browser_factory = browser_factory
+        self._browser = None
+        self.waf_solved = 0
+        self.used_browser = False
+        self.last_status = None
+
+    @property
+    def name(self):
+        return "browser" if self.used_browser else "curl"
+
+    async def fetch(self, url: str, *, method: str = "GET", data=None, headers=None) -> dict:
+        result = await self.curl.fetch(url, method=method, data=data, headers=headers)
+        self.waf_solved = self.curl.waf_solved
+        self.last_status = self.curl.last_status
+        status = result.get("status")
+
+        if status not in BROWSER_STATUSES:
+            if method.upper() == "GET":
+                self.used_browser = False
+            return result
+
+        if method.upper() != "GET":
+            raise ParseFailed("接口被 DiamWall 拦截: %s (HTTP %s)" % (url, status), http_status=status)
+
+        if self._browser is None:
+            self._browser = self._browser_factory() if self._browser_factory else BrowserTransport()
+        outcome = await self._browser.fetch(url)
+        cookies = outcome.get("cookies") or {}
+        if cookies:
+            await self.curl._ensure_session()
+            self.curl._absorb(self.curl._session, cookies, urlparse(url).netloc)
+        self.used_browser = True
+        self.last_status = outcome.get("status")
+        return outcome
+
+    async def close(self):
+        await self.curl.close()
+        if self._browser is not None:
+            await self._browser.close()
