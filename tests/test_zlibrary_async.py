@@ -14,6 +14,7 @@ from zlibrary_async_const import (
     NoIdError,
     NoProfileError,
     OrderOptions,
+    ParseFailed,
     ZlibConfigError,
 )
 import tests.test_zlibrary_async_dom as fixtures
@@ -73,10 +74,14 @@ class ConfigTests(unittest.TestCase):
             return
         self.fail("expected ZlibConfigError")
 
-    def test_password_is_never_stored(self):
+    def test_credentials_are_never_exposed_by_the_profile(self):
         client, _ = client_for({"rpc.php": LOGIN_OK})
-        asyncio.run(client.login("a@b.c", "secret-pw"))
-        self.assertNotIn("secret-pw", json.dumps({k: str(v) for k, v in vars(client).items()}, default=str))
+        profile = asyncio.run(client.login("a@b.c", "secret-pw"))
+        blob = json.dumps(profile) + json.dumps({k: str(v) for k, v in vars(client).items()}, default=str)
+        self.assertNotIn("secret-pw", blob)
+        self.assertNotIn("a@b.c", blob)
+        # the raw token is kept on the cookie jar, never in the returned profile
+        self.assertEqual(profile["remix_userkey_masked"].count("rk"), 1)
 
 
 class LoginTests(unittest.TestCase):
@@ -89,7 +94,10 @@ class LoginTests(unittest.TestCase):
 
         self.assertTrue(profile["logged_in"])
         self.assertEqual(profile["remix_userid"], "4242")
-        self.assertEqual(profile["remix_userkey"], "rk")
+        self.assertTrue(profile["remix_userkey_present"])
+        self.assertTrue(profile["remix_userkey_masked"].startswith("rk"))
+        blob = json.dumps(profile)
+        self.assertNotIn('"remix_userkey": "rk"', blob)
         method, url, data = transport.calls[0]
         self.assertEqual((method, url), ("POST", "https://z-library.sk/rpc.php"))
         self.assertEqual(data["action"], "login")
@@ -343,6 +351,37 @@ class BooklistTests(unittest.TestCase):
             [],
             "the client must never request a download url",
         )
+
+
+class HttpFailureTests(unittest.TestCase):
+    def run_async(self, coro):
+        return asyncio.run(coro)
+
+    def loggedIn(self, script):
+        client, transport = client_for(dict(script, **{"rpc.php": LOGIN_OK}))
+        self.run_async(client.login("a@b.c", "pw"))
+        return client, transport
+
+    def test_dead_endpoint_is_reported_as_failure(self):
+        client, _ = self.loggedIn({"/papi/booklist/": (404, "<html>no route</html>")})
+        with self.assertRaises(ParseFailed) as ctx:
+            self.run_async(client.booklist_books("106232"))
+        self.assertEqual(ctx.exception.http_status, 404)
+
+    def test_blocked_search_page_is_reported_as_failure(self):
+        client, _ = self.loggedIn({"/s/": (403, "<html>forbidden</html>")})
+        with self.assertRaises(ParseFailed) as ctx:
+            self.run_async(client.search(q="x"))
+        self.assertEqual(ctx.exception.http_status, 403)
+
+    def test_eapi_failure_falls_back_even_when_it_404s(self):
+        client, _ = self.loggedIn({
+            "/eapi/user/profile": (404, "<html>gone</html>"),
+            "/users/downloads": fixtures.LIMITS_HTML,
+        })
+        limits = self.run_async(client.get_limits())
+        self.assertEqual(limits["source"], "html")
+        self.assertEqual(limits["daily_allowed"], 999)
 
 
 class NoSideEffectTests(unittest.TestCase):

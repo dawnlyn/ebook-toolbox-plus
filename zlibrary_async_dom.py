@@ -27,6 +27,14 @@ def _soup(html: str) -> BeautifulSoup:
     return BeautifulSoup(html or "", "lxml")
 
 
+def page_html(response: dict, url: str) -> str:
+    """Return the body of a successful response, raising on a hard HTTP failure."""
+    status = response.get("status")
+    if status not in (None, 200):
+        raise ParseFailed("HTTP %s for %s" % (status, url), http_status=status)
+    return response.get("html") or ""
+
+
 def _text(node) -> str:
     return node.get_text(strip=True) if node is not None else ""
 
@@ -391,7 +399,8 @@ class Paginator:
         return self
 
     async def fetch_page(self) -> str:
-        return (await self._transport.fetch(self._page_url()))["html"]
+        response = await self._transport.fetch(self._page_url())
+        return page_html(response, self._page_url())
 
     def _page_url(self) -> str:
         return "%s&page=%d" % (self.url, self.page)
@@ -515,7 +524,8 @@ class BooklistItem(dict):
             raise ParseFailed("Instance of BooklistItem does not contain a request method.")
         if not self._feed_url:
             raise ParseFailed("Booklist feed url is not resolved yet; call fetch() first.")
-        return (await self._transport.fetch("%s/%d" % (self._feed_url, self.page)))["html"]
+        feed = "%s/%d" % (self._feed_url, self.page)
+        return page_html(await self._transport.fetch(feed), feed)
 
     def _apply(self, payload: str) -> None:
         parsed = parse_booklist_books_json(payload, self.mirror)

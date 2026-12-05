@@ -32,6 +32,7 @@ from zlibrary_async_const import (
 )
 from zlibrary_async_dom import (
     BooklistPaginator,
+    page_html,
     DownloadsPaginator,
     SearchPaginator,
     parse_book_detail,
@@ -112,6 +113,16 @@ class ZlibClient:
         )
 
     @property
+    def diagnostics(self) -> dict:
+        transport = self._transport
+        return {
+            "transport": getattr(transport, "name", None),
+            "used_browser": bool(getattr(transport, "used_browser", False)),
+            "waf_solved": int(getattr(transport, "waf_solved", 0)),
+            "last_status": getattr(transport, "last_status", None),
+        }
+
+    @property
     def transport(self):
         if self._transport is None:
             self._transport = self._transport_factory()
@@ -141,7 +152,9 @@ class ZlibClient:
             raise LoginFailed("email and password are both required")
 
         response = await self.transport.fetch(
-            self.mirror + LOGIN_PATH, method="POST", data=dict(LOGIN_PAYLOAD, email=email, password=password)
+            self.mirror + LOGIN_PATH,
+            method="POST",
+            data=dict(LOGIN_PAYLOAD, email=email, password=password),
         )
         status = response.get("status")
         body = response.get("html") or ""
@@ -165,11 +178,12 @@ class ZlibClient:
 
         self.cookies = {k: v for k, v in (response.get("cookies") or {}).items()}
         self.logged_in = True
+        key = self.cookies.get("remix_userkey", "")
         self.profile = {
             "logged_in": True,
-            "email": email,
             "remix_userid": self.cookies.get("remix_userid", ""),
-            "remix_userkey": self.cookies.get("remix_userkey", ""),
+            "remix_userkey_present": bool(key),
+            "remix_userkey_masked": ("%s…(%d chars)" % (key[:4], len(key))) if key else "",
             "transport": response.get("transport"),
         }
         return self.profile
@@ -240,14 +254,15 @@ class ZlibClient:
     async def get_by_id(self, book_id: str = "") -> dict:
         if not book_id:
             raise NoIdError("No ID provided for the book lookup.")
-        response = await self.transport.fetch("%s/book/%s" % (self.mirror, book_id))
-        return parse_book_detail(response["html"], self.mirror, "%s/book/%s" % (self.mirror, book_id))
+        url = "%s/book/%s" % (self.mirror, book_id)
+        response = await self.transport.fetch(url)
+        return parse_book_detail(page_html(response, url), self.mirror, url)
 
     async def get_limits(self) -> dict:
         self._require_profile()
         try:
             response = await self.transport.fetch(self.mirror + EAPI_PROFILE_PATH)
-            document = _json_object(response.get("html"), "profile response")
+            document = _json_object(page_html(response, self.mirror + EAPI_PROFILE_PATH), "profile response")
             user = document.get("user", document)
             used = int(user["downloads_today"])
             allowed = int(user["downloads_limit"])
@@ -259,8 +274,9 @@ class ZlibClient:
                 "source": "eapi",
             }
         except (ZlibError, KeyError, TypeError, ValueError):
-            response = await self.transport.fetch(self.mirror + DOWNLOADS_PAGE_PATH)
-            limits = parse_limits_html(response["html"], self.mirror + DOWNLOADS_PAGE_PATH)
+            url = self.mirror + DOWNLOADS_PAGE_PATH
+            response = await self.transport.fetch(url)
+            limits = parse_limits_html(page_html(response, url), url)
             limits["source"] = "html"
             return limits
 
@@ -310,7 +326,7 @@ class ZlibClient:
         list_id = _booklist_id(list_ref)
         url = "%s/papi/booklist/%s/get-books/%d" % (self.mirror, list_id, max(1, int(page)))
         response = await self.transport.fetch(url)
-        parsed = parse_booklist_books_json(response["html"], self.mirror)
+        parsed = parse_booklist_books_json(page_html(response, url), self.mirror)
         return {
             "items": [dict(item) for item in parsed["items"]],
             "total": parsed["total"],
