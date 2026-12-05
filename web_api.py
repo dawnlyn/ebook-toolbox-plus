@@ -359,9 +359,9 @@ async def run_script_websocket(websocket: WebSocket, script_id: str):
 
                 print("开始执行: 批量查缺补漏与下载流程（剪贴板模式）...")
                 try:
-                    process_ebooks("", search_dir, output_dir,
-                                   skip_index_update={skip_index_update},
-                                   clipboard_content=clipboard_text)
+                    asyncio.run(process_ebooks("", search_dir, output_dir,
+                                               skip_index_update={skip_index_update},
+                                               clipboard_content=clipboard_text))
                 except Exception as e:
                     print(f"发生异常: {{e}}")
             """)
@@ -375,8 +375,8 @@ async def run_script_websocket(websocket: WebSocket, script_id: str):
 
                 print("开始执行: 批量查缺补漏与下载流程...")
                 try:
-                    process_ebooks(list_dir, search_dir, output_dir,
-                                   skip_index_update={skip_index_update})
+                    asyncio.run(process_ebooks(list_dir, search_dir, output_dir,
+                                               skip_index_update={skip_index_update}))
                 except Exception as e:
                     print(f"发生异常: {{e}}")
             """)

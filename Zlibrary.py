@@ -1,13 +1,25 @@
-"""
-Copyright (c) 2023-2024 Bipinkrish
-This file is part of the Zlibrary-API by Bipinkrish
-Zlibrary-API / Zlibrary.py
+"""Asynchronous Z-Library eAPI client.
 
-For more information, see:
-https://github.com/bipinkrish/Zlibrary-API/
+Ported from the Bipinkrish Zlibrary-API single-file client (MIT); the transport
+is now curl_cffi so requests carry a browser TLS fingerprint.
+
+Every request method is a coroutine, so a client must be created and logged in
+with ``await``. One session is reused for the lifetime of the client.
 """
 
-import requests
+from __future__ import annotations
+
+from curl_cffi.requests import AsyncSession
+
+DEFAULT_DOMAIN = "1lib.sk"
+TIMEOUT_TOTAL = 180.0
+
+HEADERS = {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+    "accept-language": "en-US,en;q=0.9",
+    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36",
+}
 
 
 class Zlibrary:
@@ -15,264 +27,267 @@ class Zlibrary:
         self,
         email: str = None,
         password: str = None,
-        remix_userid: [int, str] = None,
+        remix_userid: int | str = None,
         remix_userkey: str = None,
+        domain: str = DEFAULT_DOMAIN,
+        proxies: list = None,
+        timeout: float = TIMEOUT_TOTAL,
     ):
-        self.__email: str
-        self.__name: str
-        self.__kindle_email: str
-        self.__remix_userid: [int, str]
-        self.__remix_userkey: str
-        self.__domain = "1lib.sk"
-
-        self.__loggedin = False
-        self.__headers = {
-            "Content-Type": "application/x-www-form-urlencoded",
-            "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
-            "accept-language": "en-US,en;q=0.9",
-            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36",
-        }
-        self.__cookies = {
-            "siteLanguageV2": "en",
-        }
+        self.domain = domain
+        self.timeout = timeout
+        self.email = ""
+        self.name = ""
+        self.kindle_email = ""
+        self.remix_userid = ""
+        self.remix_userkey = ""
+        self._session: AsyncSession | None = None
+        self._proxies = self._fold_proxies(proxies)
+        self._pending_credentials = None
+        self._pending_tokens = None
 
         if email is not None and password is not None:
-            self.login(email, password)
+            self._pending_credentials = (email, password)
         elif remix_userid is not None and remix_userkey is not None:
-            self.loginWithToken(remix_userid, remix_userkey)
+            self._pending_tokens = (remix_userid, remix_userkey)
 
-    def __setValues(self, response) -> dict[str, str]:
-        if not response["success"]:
+    @staticmethod
+    def _fold_proxies(proxies) -> dict | None:
+        if not proxies:
+            return None
+        if not isinstance(proxies, (list, tuple)):
+            raise ValueError("proxies must be a list of proxy URLs")
+        first = str(proxies[0]).strip()
+        if not first:
+            return None
+        return {"http": first, "https": first}
+
+    @property
+    def _cookies(self) -> dict:
+        cookies = {"siteLanguageV2": "en"}
+        if self.remix_userid and self.remix_userkey:
+            cookies["remix_userid"] = str(self.remix_userid)
+            cookies["remix_userkey"] = self.remix_userkey
+        return cookies
+
+    async def _ensure_session(self) -> AsyncSession:
+        if self._session is None:
+            self._session = await AsyncSession(
+                impersonate="chrome124",
+                headers=HEADERS,
+                proxies=self._proxies,
+                timeout=self.timeout,
+            ).__aenter__()
+        return self._session
+
+    async def close(self) -> None:
+        session, self._session = self._session, None
+        if session is not None:
+            await session.__aexit__(None, None, None)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        await self.close()
+
+    def _set_values(self, response: dict) -> dict:
+        if not response or not response.get("success"):
             return response
-        self.__email = response["user"]["email"]
-        self.__name = response["user"]["name"]
-        self.__kindle_email = response["user"]["kindle_email"]
-        self.__remix_userid = str(response["user"]["id"])
-        self.__remix_userkey = response["user"]["remix_userkey"]
-        self.__cookies["remix_userid"] = self.__remix_userid
-        self.__cookies["remix_userkey"] = self.__remix_userkey
-        self.__loggedin = True
+        user = response["user"]
+        self.email = user["email"]
+        self.name = user["name"]
+        self.kindle_email = user["kindle_email"]
+        self.remix_userid = str(user["id"])
+        self.remix_userkey = user["remix_userkey"]
         return response
 
-    def __login(self, email, password) -> dict[str, str]:
-        return self.__setValues(
-            self.__makePostRequest(
-                "/eapi/user/login",
-                data={
-                    "email": email,
-                    "password": password,
-                },
-                override=True,
-            )
+    @property
+    def base(self) -> str:
+        host = self.domain if "://" in self.domain else "https://" + self.domain
+        return host.rstrip("/")
+
+    async def _get(self, path: str, params: dict = None, cookies: dict = None) -> dict:
+        if not self.is_logged_in() and cookies is None:
+            return {}
+        session = await self._ensure_session()
+        response = await session.get(
+            self.base + path,
+            params=params or {},
+            cookies=cookies or self._cookies,
+            timeout=self.timeout,
+        )
+        return response.json()
+
+    async def _post(self, path: str, data: dict = None, override: bool = False) -> dict:
+        if not self.is_logged_in() and not override:
+            return {}
+        session = await self._ensure_session()
+        response = await session.post(
+            self.base + path,
+            data=data or {},
+            cookies=self._cookies,
+            timeout=self.timeout,
+        )
+        return response.json()
+
+    async def login(self, email: str, password: str) -> dict:
+        return self._set_values(
+            await self._post("/eapi/user/login", {"email": email, "password": password}, override=True)
         )
 
-    def __checkIDandKey(self, remix_userid, remix_userkey) -> dict[str, str]:
-        return self.__setValues(
-            self.__makeGetRequest(
+    async def login_with_token(self, remix_userid: int | str, remix_userkey: str) -> dict:
+        return self._set_values(
+            await self._get(
                 "/eapi/user/profile",
-                cookies={
-                    "siteLanguageV2": "en",
-                    "remix_userid": str(remix_userid),
-                    "remix_userkey": remix_userkey,
-                },
+                cookies={"siteLanguageV2": "en", "remix_userid": str(remix_userid), "remix_userkey": remix_userkey},
             )
         )
 
-    def login(self, email: str, password: str) -> dict[str, str]:
-        return self.__login(email, password)
+    async def connect(self) -> "Zlibrary":
+        """Complete the credentials supplied to the constructor, if any."""
+        if self._pending_credentials:
+            await self.login(*self._pending_credentials)
+            self._pending_credentials = None
+        elif self._pending_tokens:
+            await self.login_with_token(*self._pending_tokens)
+            self._pending_tokens = None
+        return self
 
-    def loginWithToken(
-        self, remix_userid: [int, str], remix_userkey: str
-    ) -> dict[str, str]:
-        return self.__checkIDandKey(remix_userid, remix_userkey)
+    async def get_profile(self) -> dict:
+        return await self._get("/eapi/user/profile")
 
-    def __makePostRequest(
-        self, url: str, data: dict = {}, override=False
-    ) -> dict[str, str]:
-        if not self.isLoggedIn() and override is False:
-            print("Not logged in")
-            return
+    async def get_most_popular(self, switch_language: str = None) -> dict:
+        params = {"switch-language": switch_language} if switch_language is not None else None
+        return await self._get("/eapi/book/most-popular", params)
 
-        return requests.post(
-            "https://" + self.__domain + url,
-            data=data,
-            cookies=self.__cookies,
-            headers=self.__headers,
-        ).json()
+    async def get_recently(self) -> dict:
+        return await self._get("/eapi/book/recently")
 
-    def __makeGetRequest(
-        self, url: str, params: dict = {}, cookies=None
-    ) -> dict[str, str]:
-        if not self.isLoggedIn() and cookies is None:
-            print("Not logged in")
-            return
+    async def get_user_recommended(self) -> dict:
+        return await self._get("/eapi/user/book/recommended")
 
-        return requests.get(
-            "https://" + self.__domain + url,
-            params=params,
-            cookies=self.__cookies if cookies is None else cookies,
-            headers=self.__headers,
-        ).json()
+    async def delete_user_book(self, bookid: int | str) -> dict:
+        return await self._get(f"/eapi/user/book/{bookid}/delete")
 
-    def getProfile(self) -> dict[str, str]:
-        return self.__makeGetRequest("/eapi/user/profile")
+    async def unsave_user_book(self, bookid: int | str) -> dict:
+        return await self._get(f"/eapi/user/book/{bookid}/unsave")
 
-    def getMostPopular(self, switch_language: str = None) -> dict[str, str]:
-        if switch_language is not None:
-            return self.__makeGetRequest(
-                "/eapi/book/most-popular", {"switch-language": switch_language}
-            )
-        return self.__makeGetRequest("/eapi/book/most-popular")
+    async def get_book_formats(self, bookid: int | str, hashid: str) -> dict:
+        return await self._get(f"/eapi/book/{bookid}/{hashid}/formats")
 
-    def getRecently(self) -> dict[str, str]:
-        return self.__makeGetRequest("/eapi/book/recently")
+    async def get_donations(self) -> dict:
+        return await self._get("/eapi/user/donations")
 
-    def getUserRecommended(self) -> dict[str, str]:
-        return self.__makeGetRequest("/eapi/user/book/recommended")
-
-    def deleteUserBook(self, bookid: [int, str]) -> dict[str, str]:
-        return self.__makeGetRequest(f"/eapi/user/book/{bookid}/delete")
-
-    def unsaveUserBook(self, bookid: [int, str]) -> dict[str, str]:
-        return self.__makeGetRequest(f"/eapi/user/book/{bookid}/unsave")
-
-    def getBookForamt(self, bookid: [int, str], hashid: str) -> dict[str, str]:
-        return self.__makeGetRequest(f"/eapi/book/{bookid}/{hashid}/formats")
-
-    def getDonations(self) -> dict[str, str]:
-        return self.__makeGetRequest("/eapi/user/donations")
-
-    def getUserDownloaded(
+    async def get_user_downloaded(
         self, order: str = None, page: int = None, limit: int = None
-    ) -> dict[str, str]:
-        """
-        order takes one of the values\n
-        ["year",...]
-        """
+    ) -> dict:
         params = {
-            k: v
-            for k, v in {"order": order, "page": page, "limit": limit}.items()
-            if v is not None
+            key: value
+            for key, value in {"order": order, "page": page, "limit": limit}.items()
+            if value is not None
         }
-        return self.__makeGetRequest("/eapi/user/book/downloaded", params)
+        return await self._get("/eapi/user/book/downloaded", params)
 
-    def getExtensions(self) -> dict[str, str]:
-        return self.__makeGetRequest("/eapi/info/extensions")
+    async def get_extensions(self) -> dict:
+        return await self._get("/eapi/info/extensions")
 
-    def getDomains(self) -> dict[str, str]:
-        return self.__makeGetRequest("/eapi/info/domains")
+    async def get_domains(self) -> dict:
+        return await self._get("/eapi/info/domains")
 
-    def getLanguages(self) -> dict[str, str]:
-        return self.__makeGetRequest("/eapi/info/languages")
+    async def get_languages(self) -> dict:
+        return await self._get("/eapi/info/languages")
 
-    def getPlans(self, switch_language: str = None) -> dict[str, str]:
-        if switch_language is not None:
-            return self.__makeGetRequest(
-                "/eapi/info/plans", {"switch-language": switch_language}
-            )
-        return self.__makeGetRequest("/eapi/info/plans")
+    async def get_plans(self, switch_language: str = None) -> dict:
+        params = {"switch-language": switch_language} if switch_language is not None else None
+        return await self._get("/eapi/info/plans", params)
 
-    def getUserSaved(
+    async def get_user_saved(
         self, order: str = None, page: int = None, limit: int = None
-    ) -> dict[str, str]:
-        """
-        order takes one of the values\n
-        ["year",...]
-        """
+    ) -> dict:
         params = {
-            k: v
-            for k, v in {"order": order, "page": page, "limit": limit}.items()
-            if v is not None
+            key: value
+            for key, value in {"order": order, "page": page, "limit": limit}.items()
+            if value is not None
         }
-        return self.__makeGetRequest("/eapi/user/book/saved", params)
+        return await self._get("/eapi/user/book/saved", params)
 
-    def getInfo(self, switch_language: str = None) -> dict[str, str]:
-        if switch_language is not None:
-            return self.__makeGetRequest(
-                "/eapi/info", {"switch-language": switch_language}
-            )
-        return self.__makeGetRequest("/eapi/info")
+    async def get_info(self, switch_language: str = None) -> dict:
+        params = {"switch-language": switch_language} if switch_language is not None else None
+        return await self._get("/eapi/info", params)
 
-    def hideBanner(self) -> dict[str, str]:
-        return self.__makeGetRequest("/eapi/user/hide-banner")
+    async def hide_banner(self) -> dict:
+        return await self._get("/eapi/user/hide-banner")
 
-    def recoverPassword(self, email: str) -> dict[str, str]:
-        return self.__makePostRequest(
-            "/eapi/user/password-recovery", {"email": email}, override=True
-        )
+    async def recover_password(self, email: str) -> dict:
+        return await self._post("/eapi/user/password-recovery", {"email": email}, override=True)
 
-    def makeRegistration(self, email: str, password: str, name: str) -> dict[str, str]:
-        return self.__makePostRequest(
+    async def make_registration(self, email: str, password: str, name: str) -> dict:
+        return await self._post(
             "/eapi/user/registration",
             {"email": email, "password": password, "name": name},
             override=True,
         )
 
-    def resendConfirmation(self) -> dict[str, str]:
-        return self.__makePostRequest("/eapi/user/email/confirmation/resend")
+    async def resend_confirmation(self) -> dict:
+        return await self._post("/eapi/user/email/confirmation/resend")
 
-    def saveBook(self, bookid: [int, str]) -> dict[str, str]:
-        return self.__makeGetRequest(f"/eapi/user/book/{bookid}/save")
+    async def save_book(self, bookid: int | str) -> dict:
+        return await self._get(f"/eapi/user/book/{bookid}/save")
 
-    def sendTo(self, bookid: [int, str], hashid: str, totype: str) -> dict[str, str]:
-        return self.__makeGetRequest(f"/eapi/book/{bookid}/{hashid}/send-to-{totype}")
+    async def send_to(self, bookid: int | str, hashid: str, totype: str) -> dict:
+        return await self._get(f"/eapi/book/{bookid}/{hashid}/send-to-{totype}")
 
-    def getBookInfo(
-        self, bookid: [int, str], hashid: str, switch_language: str = None
-    ) -> dict[str, str]:
-        if switch_language is not None:
-            return self.__makeGetRequest(
-                f"/eapi/book/{bookid}/{hashid}", {"switch-language": switch_language}
-            )
-        return self.__makeGetRequest(f"/eapi/book/{bookid}/{hashid}")
+    async def get_book_info(
+        self, bookid: int | str, hashid: str, switch_language: str = None
+    ) -> dict:
+        params = {"switch-language": switch_language} if switch_language is not None else None
+        return await self._get(f"/eapi/book/{bookid}/{hashid}", params)
 
-    def getSimilar(self, bookid: [int, str], hashid: str) -> dict[str, str]:
-        return self.__makeGetRequest(f"/eapi/book/{bookid}/{hashid}/similar")
+    async def get_similar(self, bookid: int | str, hashid: str) -> dict:
+        return await self._get(f"/eapi/book/{bookid}/{hashid}/similar")
 
-    def makeTokenSigin(self, name: str, id_token: str) -> dict[str, str]:
-        return self.__makePostRequest(
-            "/eapi/user/token-sign-in",
-            {"name": name, "id_token": id_token},
-            override=True,
+    async def make_token_signin(self, name: str, id_token: str) -> dict:
+        return await self._post(
+            "/eapi/user/token-sign-in", {"name": name, "id_token": id_token}, override=True
         )
 
-    def updateInfo(
+    async def update_info(
         self,
         email: str = None,
         password: str = None,
         name: str = None,
         kindle_email: str = None,
-    ) -> dict[str, str]:
-        return self.__makePostRequest(
+    ) -> dict:
+        return await self._post(
             "/eapi/user/update",
             {
-                k: v
-                for k, v in {
+                key: value
+                for key, value in {
                     "email": email,
                     "password": password,
                     "name": name,
                     "kindle_email": kindle_email,
                 }.items()
-                if v is not None
+                if value is not None
             },
         )
 
-    def search(
+    async def search(
         self,
         message: str = None,
         yearFrom: int = None,
         yearTo: int = None,
         languages: str = None,
-        extensions: [str] = None,
+        extensions: list = None,
         order: str = None,
         page: int = None,
         limit: int = None,
-    ) -> dict[str, str]:
-        return self.__makePostRequest(
+    ) -> dict:
+        return await self._post(
             "/eapi/book/search",
             {
-                k: v
-                for k, v in {
+                key: value
+                for key, value in {
                     "message": message,
                     "yearFrom": yearFrom,
                     "yearTo": yearTo,
@@ -282,76 +297,74 @@ class Zlibrary:
                     "page": page,
                     "limit": limit,
                 }.items()
-                if v is not None
+                if value is not None
             },
         )
 
-    def __getImageData(self, url: str) -> requests.Response.content:
-        res = requests.get(url, headers=self.__headers)
-        if res.status_code == 200:
-            return res.content
+    async def get_image(self, book: dict) -> bytes:
+        session = await self._ensure_session()
+        response = await session.get(book["cover"], timeout=self.timeout)
+        if response.status_code == 200:
+            return response.content
+        return None
 
-    def getImage(self, book: dict[str, str]) -> requests.Response.content:
-        return self.__getImageData(book["cover"])
+    async def download_book(self, book: dict) -> tuple | None:
+        payload = await self._get(f"/eapi/book/{book['id']}/{book['hash']}/file")
+        record = payload["file"]
+        filename = record["description"] + "." + record["extension"]
 
-    def __getBookFile(self, bookid: [int, str], hashid: str) -> [(str, bytes), None]:
-        response = self.__makeGetRequest(f"/eapi/book/{bookid}/{hashid}/file")
+        download_link = record["downloadLink"]
+        headers = dict(HEADERS)
+        headers["authority"] = download_link.split("/")[2]
 
-        # 只使用原始文件名，添加扩展名
-        filename = response["file"]["description"]
-        filename += "." + response["file"]["extension"]
+        session = await self._ensure_session()
+        response = await session.get(download_link, headers=headers, timeout=self.timeout)
+        if response.status_code == 200:
+            return filename, response.content
+        return None
 
-        ddl = response["file"]["downloadLink"]
-        headers = self.__headers.copy()
-        headers["authority"] = ddl.split("/")[2]
+    def is_logged_in(self) -> bool:
+        return bool(self.remix_userid and self.remix_userkey)
 
-        res = requests.get(ddl, headers=headers)
-        if res.status_code == 200:
-            return filename, res.content
-
-    def downloadBook(self, book: dict[str, str]) -> [(str, bytes), None]:
-        return self.__getBookFile(book["id"], book["hash"])
-
-    def isLoggedIn(self) -> bool:
-        return self.__loggedin
-
-    def sendCode(self, email: str, password: str, name: str) -> dict[str, str]:
-        usr_data = {
-            "email": email,
-            "password": password,
-            "name": name,
-            "rx": 215,
-            "action": "registration",
-            "site_mode": "books",
-            "isSinglelogin": 1,
-        }
-        response = self.__makePostRequest(
-            "/papi/user/verification/send-code", data=usr_data, override=True
+    async def send_code(self, email: str, password: str, name: str) -> dict:
+        response = await self._post(
+            "/papi/user/verification/send-code",
+            {
+                "email": email,
+                "password": password,
+                "name": name,
+                "rx": 215,
+                "action": "registration",
+                "site_mode": "books",
+                "isSinglelogin": 1,
+            },
+            override=True,
         )
-        if response["success"]:
+        if response and response.get("success"):
             response["msg"] = (
                 "Verification code is sent to mail, use verify_code to complete registration"
             )
         return response
 
-    def verifyCode(
+    async def verify_code(
         self, email: str, password: str, name: str, code: str
-    ) -> dict[str, str]:
-        usr_data = {
-            "email": email,
-            "password": password,
-            "name": name,
-            "verifyCode": code,
-            "rx": 215,
-            "action": "registration",
-            "redirectUrl": "",
-            "isModa": True,
-            "gg_json_mode": 1,
-        }
-        return self.__makePostRequest("/rpc.php", data=usr_data, override=True)
-
-    def getDownloadsLeft(self) -> int:
-        user_profile: dict = self.getProfile()["user"]
-        return user_profile.get("downloads_limit", 10) - user_profile.get(
-            "downloads_today", 0
+    ) -> dict:
+        return await self._post(
+            "/rpc.php",
+            {
+                "email": email,
+                "password": password,
+                "name": name,
+                "verifyCode": code,
+                "rx": 215,
+                "action": "registration",
+                "redirectUrl": "",
+                "isModa": True,
+                "gg_json_mode": 1,
+            },
+            override=True,
         )
+
+    async def get_downloads_left(self) -> int:
+        user = (await self.get_profile())["user"]
+        return user.get("downloads_limit", 10) - user.get("downloads_today", 0)

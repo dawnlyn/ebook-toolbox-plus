@@ -5,7 +5,7 @@
 """
 
 from pathlib import Path
-import time
+import asyncio
 from collect_local_ebooks import (
     process_book_list_directory, check_file_list_update, generate_file_list,
     retry_missing_local_books, extract_book_names, process_book_list, clean_dirname,
@@ -14,7 +14,7 @@ from download_ebooks_from_zlibrary import main as download_from_zlibrary
 from local_ebooks_workflow import SINGLE_BOOK_DIRNAME
 
 
-def process_ebooks(list_dir: str | Path, search_dir: str | Path, output_dir: str | Path,
+async def process_ebooks(list_dir: str | Path, search_dir: str | Path, output_dir: str | Path,
                    skip_index_update: bool = False, clipboard_content: str | None = None):
     """
     处理电子书收集和下载
@@ -87,7 +87,7 @@ def process_ebooks(list_dir: str | Path, search_dir: str | Path, output_dir: str
     print("="*50)
 
     # 从Z-Library下载未找到的电子书
-    download_from_zlibrary(output_dir)
+    await download_from_zlibrary(output_dir)
 
     print("\n处理完成！")
     print(f"所有电子书已整理到：{output_dir}")
@@ -100,11 +100,11 @@ if __name__ == "__main__":
     OUTPUT_DIR = Path(r"J:\2024年豆瓣读书榜单")  # 输出目录
 
     try:
-        process_ebooks(
+        asyncio.run(process_ebooks(
             list_dir=LIST_DIR,
             search_dir=SEARCH_DIR,
             output_dir=OUTPUT_DIR
-        )
+        ))
     except KeyboardInterrupt:
         print("\n用户中断处理")
     except Exception as e:

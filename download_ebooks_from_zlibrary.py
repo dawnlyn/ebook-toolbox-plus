@@ -13,8 +13,9 @@
 from pathlib import Path
 from dataclasses import dataclass, asdict, field
 from datetime import datetime
-import time
+import asyncio
 import json
+from env_config import load_zlibrary_env
 from zlibrary_runtime import (
     ZLibraryAuth,
     create_zlibrary_client,
@@ -28,10 +29,10 @@ class ZLibraryConfig(ZLibraryAuth):
     result_file: Path = Path("处理结果.txt")
 
     @classmethod
-    def load_account_info(cls, config_path: Path = None):
+    async def load_account_info(cls, config_path: Path = None):
         """从项目 .env 文件加载账号信息，并获取 remix token"""
         try:
-            auth = load_zlibrary_auth(config_path)
+            auth = await load_zlibrary_auth(config_path)
             return cls(
                 remix_userid=auth.remix_userid,
                 remix_userkey=auth.remix_userkey,
@@ -77,21 +78,32 @@ class DownloadStats:
             return cls(start_time=datetime.now().isoformat())
 
 class ZLibraryDownloader:
-    def __init__(self, config: ZLibraryConfig = None, stats: DownloadStats = None):
+    def __init__(self, config: ZLibraryConfig = None, stats: DownloadStats = None, client=None):
         self.config = config or ZLibraryConfig()
         self.stats = stats or DownloadStats()
-        self.downloads_left = 0  # 添加剩余下载次数属性
+        self.client = client
+        self.downloads_left = 0
 
-        # 确保目标目录存在
         self.config.target_dir.mkdir(exist_ok=True)
 
-        # 初始化API客户端，只使用remix token认证
-        if not self.config.remix_userid or not self.config.remix_userkey:
+    @classmethod
+    async def create(cls, config: ZLibraryConfig = None, stats: DownloadStats = None):
+        """Build a downloader with an authenticated, quota-aware client."""
+        config = config or ZLibraryConfig()
+        if not config.remix_userid or not config.remix_userkey:
             raise ValueError("缺少必要的认证信息：remix_userid 和 remix_userkey")
 
-        self.client = create_zlibrary_client(self.config)
-        # 初始化时获取剩余下载次数
-        self.downloads_left = self.client.getDownloadsLeft()
+        proxies = list(load_zlibrary_env().get("proxies") or [])
+        client = await create_zlibrary_client(
+            config, proxies=proxies or None
+        )
+        downloader = cls(config, stats, client)
+        downloader.downloads_left = await client.get_downloads_left()
+        return downloader
+
+    async def close(self):
+        if self.client is not None:
+            await self.client.close()
 
     def read_missing_books(self):
         """读取处理结果文件中未找到的书籍清单"""
@@ -113,11 +125,11 @@ class ZLibraryDownloader:
                     break
         return missing_books
 
-    def search_and_download_book(self, book_name: str):
+    async def search_and_download_book(self, book_name: str):
         """搜索并下载图书"""
         try:
             # 搜索图书
-            results = self.client.search(message=book_name, extensions=["epub"])
+            results = await self.client.search(message=book_name, extensions=["epub"])
             if not results.get("books"):
                 print(f"未找到: 《{book_name}》")
                 self.stats.failed_books += 1  # 搜索无结果计入失败
@@ -139,7 +151,7 @@ class ZLibraryDownloader:
             # print(found_book)
 
             # 检查剩余下载次数
-            downloads_left = self.client.getDownloadsLeft()
+            downloads_left = await self.client.get_downloads_left()
             print(f"今日剩余下载次数: {downloads_left}")
             if downloads_left <= 0:
                 print("今日下载次数已用完")
@@ -147,11 +159,12 @@ class ZLibraryDownloader:
                 raise Exception("QUOTA_EXCEEDED")
 
             # 下载图书
-            filename, content = self.client.downloadBook(found_book)
-            if not content:
+            downloaded = await self.client.download_book(found_book)
+            if not downloaded:
                 print(f"下载失败: 《{book_name}》")
                 self.stats.failed_books += 1  # 下载失败计入失败
                 return None
+            filename, content = downloaded
 
             # 直接保存到目标目录
             file_path = self.config.target_dir / filename
@@ -208,7 +221,7 @@ class ZLibraryDownloader:
         with self.config.result_file.open('w', encoding='utf-8') as f:
             f.writelines(new_lines)
 
-    def run(self):
+    async def run(self):
         """运行下载流程"""
         missing_books = self.read_missing_books()
         self.stats.total_books = len(missing_books)  # 设置总图书数
@@ -218,7 +231,7 @@ class ZLibraryDownloader:
             print(f"\n正在处理: 《{book_name}》")
 
             # 搜索并下载
-            file_path = self.search_and_download_book(book_name)
+            file_path = await self.search_and_download_book(book_name)
             if not file_path:
                 continue  # failed_books已在search_and_download_book中更新
 
@@ -227,9 +240,9 @@ class ZLibraryDownloader:
             self.stats.downloaded_books += 1
 
             # 添加延时避免请求过于频繁
-            time.sleep(2)
+            await asyncio.sleep(2)
 
-def main(root_dir: Path | str, progress_file: Path = None):
+async def main(root_dir: Path | str, progress_file: Path = None):
     """
     主程序入口
 
@@ -245,7 +258,7 @@ def main(root_dir: Path | str, progress_file: Path = None):
     # 加载进度和配置
     stats = DownloadStats.load_progress(progress_file)
     stats.reset()
-    config = ZLibraryConfig.load_account_info()
+    config = await ZLibraryConfig.load_account_info()
     final_downloads_left = 0
 
     # 查找和处理文件
@@ -260,13 +273,14 @@ def main(root_dir: Path | str, progress_file: Path = None):
             config.result_file = result_file
             config.target_dir = result_file.parent
 
+            downloader = None
             try:
-                downloader = ZLibraryDownloader(config, stats)
+                downloader = await ZLibraryDownloader.create(config, stats)
                 missing_books = downloader.read_missing_books()
                 stats.total_books += len(missing_books)
-                downloader.run()
+                await downloader.run()
                 stats.processed_files += 1
-                final_downloads_left = downloader.client.getDownloadsLeft()
+                final_downloads_left = await downloader.client.get_downloads_left()
                 stats.processed_file_list.append(str(result_file))
             except Exception as e:
                 print(f"处理 {result_file} 时出错: {e}")
@@ -275,17 +289,24 @@ def main(root_dir: Path | str, progress_file: Path = None):
                     break
                 continue
             finally:
+                if downloader is not None:
+                    await downloader.close()
                 stats.save_progress(progress_file)
 
             print(f"完成处理: {result_file}")
-            time.sleep(5)
+            await asyncio.sleep(5)
     else:
+        temp_client = None
         try:
-            temp_client = create_zlibrary_client(config)
-            final_downloads_left = temp_client.getDownloadsLeft()
+            proxies = list(load_zlibrary_env().get("proxies") or [])
+            temp_client = await create_zlibrary_client(config, proxies=proxies or None)
+            final_downloads_left = await temp_client.get_downloads_left()
         except Exception as e:
             print(f"获取下载配额失败: {e}")
             final_downloads_left = "未知"
+        finally:
+            if temp_client is not None:
+                await temp_client.close()
 
     # 打印统计信息
     print("\n下载任务完成，统计如下：")
@@ -299,4 +320,4 @@ def main(root_dir: Path | str, progress_file: Path = None):
 if __name__ == "__main__":
     # 默认配置
     default_root_dir = Path(r"J:\书单")
-    main(root_dir=default_root_dir)
+    asyncio.run(main(root_dir=default_root_dir))

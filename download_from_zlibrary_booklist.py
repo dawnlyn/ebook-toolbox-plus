@@ -6,12 +6,11 @@
 """
 
 from pathlib import Path
+import asyncio
 import time
-import requests
 from typing import List, Dict, Optional
 from shutil import copy2
-from concurrent.futures import ThreadPoolExecutor, as_completed
-import threading
+from curl_cffi.requests import exceptions as curl_exceptions
 import pyperclip
 from urllib.parse import urlparse, urljoin
 import logging
@@ -63,39 +62,57 @@ class BooklistDownloader:
     """Z-Library书单下载器"""
 
     def __init__(self, booklist_url: str, save_dir: Path = None, local_library_path: Path = None,
-                 local_files_index: Dict = None, use_local_index: bool = True):
+                 local_files_index: Dict = None, use_local_index: bool = True,
+                 client=None, config: ZLibraryAuth = None):
         self.booklist_url = booklist_url
         self.save_dir = save_dir or Path("downloads")
         self.local_library_path = local_library_path
         self.use_local_index = use_local_index
         self.local_files_index = local_files_index if use_local_index else {}
-        try:
-            self.config = load_zlibrary_auth()
-        except Exception as e:
-            print(f"读取 .env 账号配置失败: {e}")
-            self.config = ZLibraryAuth()
+        self.config = config if config is not None else ZLibraryAuth()
+        self.client = client
         self.downloaded_books = set()
-        self.max_workers = 10  # 设置最大并行数
+        self.max_workers = 10  # 并发下载数
         self.total_books = 0
-
-        # 初始化API客户端
-        if not self.config.remix_userid or not self.config.remix_userkey:
-            raise ValueError("缺少必要的认证信息：remix_userid 和 remix_userkey")
-
-        self.client = create_zlibrary_client(self.config)
-
-        # 获取并显示用户信息
-        user_profile = self.client.getProfile()["user"]
         self.logger = setup_logging(self.save_dir)
-        self.logger.info("\n登录信息:")
-        self.logger.info(f"用户名: {user_profile.get('name', 'N/A')}")
-        self.logger.info(f"邮箱: {user_profile.get('email', 'N/A')}")
-        self.logger.info(f"今日已下载: {user_profile.get('downloads_today', 0)} 本")
-        self.logger.info(f"下载上限: {user_profile.get('downloads_limit', 10)} 本")
-        self.logger.info(f"剩余下载配额: {self.client.getDownloadsLeft()} 本\n")
 
         # 创建下载目录
         self.save_dir.mkdir(parents=True, exist_ok=True)
+
+    @classmethod
+    async def create(cls, booklist_url: str, save_dir: Path = None, local_library_path: Path = None,
+                     local_files_index: Dict = None, use_local_index: bool = True):
+        """Resolve credentials, open an authenticated client and log the account quota."""
+        from env_config import load_zlibrary_env
+
+        try:
+            config = await load_zlibrary_auth()
+        except Exception as e:
+            print(f"读取 .env 账号配置失败: {e}")
+            config = ZLibraryAuth()
+
+        if not config.remix_userid or not config.remix_userkey:
+            raise ValueError("缺少必要的认证信息：remix_userid 和 remix_userkey")
+
+        proxies = list(load_zlibrary_env().get("proxies") or [])
+        client = await create_zlibrary_client(config, proxies=proxies or None)
+
+        downloader = cls(
+            booklist_url, save_dir, local_library_path, local_files_index, use_local_index,
+            client=client, config=config,
+        )
+        user_profile = (await client.get_profile())["user"]
+        downloader.logger.info("\n登录信息:")
+        downloader.logger.info(f"用户名: {user_profile.get('name', 'N/A')}")
+        downloader.logger.info(f"邮箱: {user_profile.get('email', 'N/A')}")
+        downloader.logger.info(f"今日已下载: {user_profile.get('downloads_today', 0)} 本")
+        downloader.logger.info(f"下载上限: {user_profile.get('downloads_limit', 10)} 本")
+        downloader.logger.info(f"剩余下载配额: {await client.get_downloads_left()} 本\n")
+        return downloader
+
+    async def close(self):
+        if self.client is not None:
+            await self.client.close()
 
         # 设置请求头
         self.headers = {
@@ -114,93 +131,83 @@ class BooklistDownloader:
                         downloaded.add(file_path.stem)
         return downloaded
 
-    def parse_booklist(self) -> List[Dict[str, str]]:
+    def _render_page_sync(self) -> str:
+        """Render the booklist page with headless Chrome and return its DOM."""
+        from selenium import webdriver
+        from selenium.webdriver.common.by import By
+        from selenium.webdriver.support.ui import WebDriverWait
+        from selenium.webdriver.support import expected_conditions as EC
+        from selenium.common.exceptions import TimeoutException
+
+        options = webdriver.ChromeOptions()
+        options.add_argument('--headless')
+        options.add_argument('--ignore-certificate-errors')
+        options.add_argument('--ignore-ssl-errors')
+        driver = webdriver.Chrome(options=options)
+
+        try:
+            driver.get(self.booklist_url)
+            WebDriverWait(driver, 20).until(
+                EC.presence_of_element_located((By.TAG_NAME, "z-bookcard"))
+            )
+            self.logger.info("正在加载书单页面……")
+
+            retry_count = 0
+            max_retries = 50
+            while retry_count < max_retries:
+                try:
+                    show_more = WebDriverWait(driver, 10).until(
+                        EC.presence_of_element_located((By.CLASS_NAME, "page-load-more"))
+                    )
+                    if not show_more.is_displayed():
+                        self.logger.info("已加载所有内容")
+                        break
+                    driver.execute_script("arguments[0].click();", show_more)
+                    retry_count += 1
+                    self.logger.info(f"{retry_count}/{max_retries}  加载更多书籍...")
+                    time.sleep(3)
+                except TimeoutException:
+                    self.logger.info("没有更多内容需要加载")
+                    break
+                except Exception as e:
+                    self.logger.error(f"点击'Show more'按钮时出错: {e}")
+                    retry_count += 1
+                    time.sleep(2)
+                if retry_count >= max_retries:
+                    self.logger.info(f"达到最大点击次数限制({max_retries}次),继续处理已加载的内容……")
+
+            return driver.page_source
+        finally:
+            driver.quit()
+
+    async def parse_booklist(self) -> List[Dict[str, str]]:
         """解析书单页面，获取书籍信息列表"""
         try:
-            from selenium import webdriver
-            from selenium.webdriver.common.by import By
-            from selenium.webdriver.support.ui import WebDriverWait
-            from selenium.webdriver.support import expected_conditions as EC
-            from selenium.common.exceptions import TimeoutException, NoSuchElementException
+            page_content = await asyncio.to_thread(self._render_page_sync)
+            booklist_title, books = parse_booklist_html(page_content)
 
-            # 配置Chrome选项
-            options = webdriver.ChromeOptions()
-            options.add_argument('--headless')     # 可临时禁用无头模式来调试
-            options.add_argument('--ignore-certificate-errors')
-            options.add_argument('--ignore-ssl-errors')
-            driver = webdriver.Chrome(options=options)
-
-            try:
-                # 加载书单页面
-                driver.get(self.booklist_url)
-                # 等待页面加载完成
-                WebDriverWait(driver, 20).until(
-                    EC.presence_of_element_located((By.TAG_NAME, "z-bookcard"))
-                )
+            if booklist_title:
+                self.logger.info(f"正在加载书单页面: {booklist_title}")
+            else:
                 self.logger.info("正在加载书单页面……")
 
-                # 循环点击"Show more"按钮
-                retry_count = 0
-                max_retries = 50  # 最大点击次数
-                while retry_count < max_retries:
-                    try:
-                        # 等待"Show more"按钮出现
-                        show_more = WebDriverWait(driver, 10).until(
-                            EC.presence_of_element_located((By.CLASS_NAME, "page-load-more"))
-                        )
+            self.save_dir = self.save_dir / safe_filename(booklist_title)
+            self.save_dir.mkdir(parents=True, exist_ok=True)
+            self.downloaded_books = self._load_downloaded_books()
 
-                        if not show_more.is_displayed():
-                            self.logger.info("已加载所有内容")
-                            break
+            if not books:
+                self.logger.warning("未找到任何书籍元素，可能是页面结构发生变化")
+                return []
 
-                        driver.execute_script("arguments[0].click();", show_more)  # 使用JavaScript点击
-                        retry_count += 1
-                        self.logger.info(f"{retry_count}/{max_retries}  加载更多书籍...")
-                        time.sleep(3)  # 等待加载
-
-                    except TimeoutException:
-                        self.logger.info("没有更多内容需要加载")
-                        break
-                    except Exception as e:
-                        self.logger.error(f"点击'Show more'按钮时出错: {e}")
-                        retry_count += 1
-                        time.sleep(2)
-                    if retry_count >= max_retries:
-                        self.logger.info(f"达到最大点击次数限制({max_retries}次),继续处理已加载的内容……")
-
-                page_content = driver.page_source
-                booklist_title, books = parse_booklist_html(page_content)
-
-                if booklist_title:
-                    self.logger.info(f"正在加载书单页面: {booklist_title}")
-                else:
-                    self.logger.info("正在加载书单页面……")
-
-                safe_title = safe_filename(booklist_title)
-                self.save_dir = self.save_dir / safe_title
-                self.save_dir.mkdir(parents=True, exist_ok=True)
-                self.downloaded_books = self._load_downloaded_books()
-
-                if not books:
-                    self.logger.warning("未找到任何书籍元素，可能是页面结构发生变化")
-                    return []
-
-                if not books:
-                    self.logger.warning("未能成功解析任何书籍信息")
-                else:
-                    self.logger.info(f"成功解析 {len(books)} 本书籍信息")
-
-                return books
-
-            finally:
-                driver.quit()
+            self.logger.info(f"成功解析 {len(books)} 本书籍信息")
+            return books
 
         except Exception as e:
             self.logger.error(f"解析书单页面失败: {str(e)}")
-            self.logger.debug("错误详情:", exc_info=True)  # 添加详细的错误信息
+            self.logger.debug("错误详情:", exc_info=True)
             return []
 
-    def download_book(self, book: Dict[str, str]) -> bool:
+    async def download_book(self, book: Dict[str, str]) -> bool:
         """下载单本书籍"""
         try:
             # 检查是否已下载
@@ -254,7 +261,7 @@ class BooklistDownloader:
 
             # 第一次搜索：使用完整书名（包含格式后缀）
             try:
-                search_results = self.client.search(book['title'], extensions=[book['format']])
+                search_results = await self.client.search(book['title'], extensions=[book['format']])
 
                 if search_results and 'books' in search_results:
                     # 优先使用book_id精确匹配
@@ -268,7 +275,7 @@ class BooklistDownloader:
             # 如果第一次搜索未找到，尝试第二次搜索：仅使用书名
             if not book_detail:
                 try:
-                    search_results = self.client.search(book['title'])
+                    search_results = await self.client.search(book['title'])
                     if search_results and 'books' in search_results:
                         # 使用标题匹配
                         for result in search_results['books']:
@@ -286,7 +293,11 @@ class BooklistDownloader:
             self.logger.info(f"正在下载: 《{book_detail['title']}》 ({book_detail['extension']})")
 
             # 使用API下载图书
-            filename, content = self.client.downloadBook(book_detail)
+            downloaded = await self.client.download_book(book_detail)
+            if not downloaded:
+                self.logger.error(f"下载《{book['title']}》未返回内容")
+                return False
+            filename, content = downloaded
             if not content:
                 self.logger.error(f"下载失败: 《{book_detail['title']}》")
                 return False
@@ -301,7 +312,7 @@ class BooklistDownloader:
 
             return True
 
-        except requests.exceptions.RequestException as e:
+        except curl_exceptions.RequestException as e:
             self.logger.error(f"网络请求错误: {str(e)}")
             return False
         except KeyboardInterrupt:
@@ -315,11 +326,11 @@ class BooklistDownloader:
         """生成安全的文件名"""
         return safe_filename(filename)
 
-    def run(self):
+    async def run(self):
         """运行下载流程"""
         try:
             # 检查下载配额
-            downloads_left = self.client.getDownloadsLeft()
+            downloads_left = await self.client.get_downloads_left()
             self.logger.info(f"\n当前剩余下载配额: {downloads_left}")
             if downloads_left <= 0:
                 self.logger.info("下载配额已用完，终止操作\n")
@@ -327,7 +338,7 @@ class BooklistDownloader:
 
             # 解析书单
             self.logger.info(f"正在解析书单: {self.booklist_url}")
-            books = self.parse_booklist()
+            books = await self.parse_booklist()
             if not books:
                 self.logger.info("未找到任何图书信息\n")
                 return
@@ -335,50 +346,50 @@ class BooklistDownloader:
             self.total_books = len(books)
             self.logger.info(f"找到 {self.total_books} 本图书")
 
-            # 使用线程池进行并行下载
-            with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
-                # 提交所有下载任务
-                future_to_book = {
-                    executor.submit(self.download_book, book): book
+            # 受限并发下载，配额耗尽即停止派发新任务
+            semaphore = asyncio.Semaphore(self.max_workers)
+            exhausted = asyncio.Event()
+
+            async def download_one(book: Dict[str, str]) -> None:
+                if exhausted.is_set():
+                    return
+                async with semaphore:
+                    if exhausted.is_set():
+                        return
+                    try:
+                        await self.download_book(book)
+                    except Exception as e:
+                        self.logger.error(f"下载《{book['title']}》时发生错误: {e}")
+                        return
+                    if await self.client.get_downloads_left() <= 0:
+                        self.logger.info("\n下载配额已用完，停止后续下载\n")
+                        exhausted.set()
+
+            await asyncio.gather(
+                *(
+                    download_one(book)
                     for book in books
                     if book['title'] not in self.downloaded_books
-                }
-
-                # 处理完成的任务
-                try:
-                    for future in as_completed(future_to_book):
-                        book = future_to_book[future]
-                        try:
-                            future.result()
-                        except Exception as e:
-                            self.logger.error(f"下载《{book['title']}》时发生错误: {e}")
-                            continue  # 继续处理下一本书
-
-                        # 检查剩余配额
-                        downloads_left = self.client.getDownloadsLeft()
-                        if downloads_left <= 0:
-                            self.logger.info(f"\n下载配额已用完，停止后续下载\n")
-                            break
-                except Exception as e:
-                    self.logger.error(f"处理下载任务时出错: {e}")
+                )
+            )
 
             self.logger.info("\n下载完成!")
             self.logger.info(f"总计: {self.total_books} 本")
             self.logger.info(f"成功: {len(self.downloaded_books)} 本")
             self.logger.info(f"失败: {self.total_books - len(self.downloaded_books)} 本")
             self.logger.info(f"下载目录: {self.save_dir}")
-            self.logger.info(f"剩余下载配额: {self.client.getDownloadsLeft()}\n")
+            self.logger.info(f"剩余下载配额: {await self.client.get_downloads_left()}\n")
 
         except Exception as e:
             self.logger.error(f"运行下载流程时出错: {e}")
 
-def process_booklists_from_clipboard(save_dir: Path, base_url: str = "https://1lib.sk",
+async def process_booklists_from_clipboard(save_dir: Path, base_url: str = "https://1lib.sk",
                                    local_library_path: Path = None, use_local_index: bool = True):
     """从剪贴板获取书单链接并处理下载"""
     # 添加logger初始化
     logger = setup_logging(save_dir)
 
-    clipboard_content = pyperclip.paste()
+    clipboard_content = await asyncio.to_thread(pyperclip.paste)
 
     # 处理每一行内容
     raw_urls = [line.strip() for line in clipboard_content.split('\n') if line.strip()]
@@ -427,19 +438,21 @@ def process_booklists_from_clipboard(save_dir: Path, base_url: str = "https://1l
         logger.info(f"URL: {booklist_url}")
         try:
             # 创建下载器时传入已建立的索引
-            downloader = BooklistDownloader(
+            downloader = await BooklistDownloader.create(
                 booklist_url,
                 save_dir,
                 local_library_path,
                 local_files_index=local_files_index,
                 use_local_index=use_local_index
             )
-            # 检查下载配额
-            downloads_left = downloader.client.getDownloadsLeft()
-            if downloads_left <= 0:
-                logger.info("下载配额已用完，终止操作")
-                break
-            downloader.run()
+            try:
+                # 检查下载配额
+                if await downloader.client.get_downloads_left() <= 0:
+                    logger.info("下载配额已用完，终止操作")
+                    break
+                await downloader.run()
+            finally:
+                await downloader.close()
         except KeyboardInterrupt:
             logger.info("\n用户中断下载")
             break
@@ -450,7 +463,7 @@ def process_booklists_from_clipboard(save_dir: Path, base_url: str = "https://1l
         # 书单间添加延时
         if i < len(urls):
             logger.info("\n等待5秒后处理下一个书单...")
-            time.sleep(5)
+            await asyncio.sleep(5)
 
     logger.info("\n所有书单处理完成!")
 
@@ -491,9 +504,9 @@ if __name__ == "__main__":
     USE_LOCAL_INDEX = True  # 控制是否使用本地索引
 
     # 从剪贴板读取书单链接
-    process_booklists_from_clipboard(
+    asyncio.run(process_booklists_from_clipboard(
         save_dir,
         BASE_URL,
         local_library_path,
         use_local_index=USE_LOCAL_INDEX
-    )
+    ))

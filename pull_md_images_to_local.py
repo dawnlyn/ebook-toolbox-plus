@@ -2,18 +2,26 @@
 将markdown文件中的图片下载到本地，并修改图片路径
 """
 import argparse
+import asyncio
 from pathlib import Path
 import re
-import requests
 import hashlib
 from urllib.parse import unquote
+from curl_cffi.requests import AsyncSession
 
 
 DEFAULT_MD_FILE = Path(
     r'H:\BaiduSyncdisk\小汤汁茶馆知识星球\已保存到为知\2025.2\汤汁发文 附书参考答案｜2024 年度十佳文章.md'
 )
 
-def download_image(url: str, save_dir: Path) -> Path:
+IMAGE_PATTERN = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
+
+
+def is_local_reference(url: str) -> bool:
+    return url.startswith(('/', '.')) or ':\\' in url
+
+
+async def download_image(session: AsyncSession, url: str, save_dir: Path) -> Path:
     """
     下载图片并返回保存路径
     """
@@ -34,7 +42,7 @@ def download_image(url: str, save_dir: Path) -> Path:
     # 下载图片
     try:
         print(f"正在下载图片: {url}")
-        response = requests.get(url, timeout=10)
+        response = await session.get(url, timeout=10)
         response.raise_for_status()
         save_path.write_bytes(response.content)
         print(f"下载成功，保存至: {save_path}")
@@ -43,7 +51,8 @@ def download_image(url: str, save_dir: Path) -> Path:
         print(f"下载图片失败: {url}\n错误信息: {e}")
         return None
 
-def process_markdown(md_file: Path, image_dir: Path = None) -> None:
+
+async def process_markdown(md_file: Path, image_dir: Path = None) -> None:
     """
     处理Markdown文件中的图片
     """
@@ -57,12 +66,23 @@ def process_markdown(md_file: Path, image_dir: Path = None) -> None:
     print(f"图片将保存至: {image_dir}")
 
     content = md_file.read_text(encoding='utf-8')
-
-    # 匹配Markdown中的图片链接
-    pattern = r'!\[([^\]]*)\]\(([^)]+)\)'
-    matches = re.findall(pattern, content)
+    matches = IMAGE_PATTERN.findall(content)
     total_images = len(matches)
     print(f"找到 {total_images} 个图片链接")
+
+    remote_urls = [url for _, url in matches if not is_local_reference(url)]
+    saved_by_url = {}
+    if remote_urls:
+        session = await AsyncSession(impersonate="chrome124").__aenter__()
+        try:
+            # 同一 URL 只下载一次，结果按链接出现次数复用
+            unique_urls = list(dict.fromkeys(remote_urls))
+            results = await asyncio.gather(
+                *(download_image(session, url, image_dir) for url in unique_urls)
+            )
+            saved_by_url = {url: path for url, path in zip(unique_urls, results) if path}
+        finally:
+            await session.__aexit__(None, None, None)
 
     processed_count = 0
     skipped_count = 0
@@ -72,13 +92,12 @@ def process_markdown(md_file: Path, image_dir: Path = None) -> None:
         nonlocal processed_count, skipped_count, failed_count
         alt_text, url = match.groups()
         # 跳过已经是本地路径的图片
-        if url.startswith(('/', '.')) or ':\\' in url:
+        if is_local_reference(url):
             skipped_count += 1
             print(f"跳过本地图片: {url}")
             return match.group(0)
 
-        # 下载图片
-        save_path = download_image(url, image_dir)
+        save_path = saved_by_url.get(url)
         if save_path:
             processed_count += 1
             # 构建相对路径
@@ -88,7 +107,7 @@ def process_markdown(md_file: Path, image_dir: Path = None) -> None:
         return match.group(0)
 
     # 替换所有图片链接
-    new_content = re.sub(pattern, replace_image, content)
+    new_content = IMAGE_PATTERN.sub(replace_image, content)
 
     # 保存修改后的文件
     md_file.write_text(new_content, encoding='utf-8')
@@ -106,10 +125,10 @@ def build_parser():
     return parser
 
 
-def main(argv=None):
+async def main(argv=None):
     args = build_parser().parse_args(argv)
-    process_markdown(args.md_file, args.image_dir)
+    await process_markdown(args.md_file, args.image_dir)
 
 
 if __name__ == '__main__':
-    main()
+    asyncio.run(main())
