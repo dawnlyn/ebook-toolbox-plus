@@ -22,6 +22,24 @@ HEADERS = {
 }
 
 
+class WafBlocked(RuntimeError):
+    """The endpoint answered with a non-JSON body, typically a DiamWall gate page."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
+def _json_payload(response, path: str) -> dict:
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise WafBlocked(
+            "HTTP %s 返回的不是 JSON（疑似 DiamWall 拦截页）: %s" % (response.status_code, path),
+            response.status_code,
+        ) from exc
+
+
 class Zlibrary:
     def __init__(
         self,
@@ -41,6 +59,7 @@ class Zlibrary:
         self.remix_userid = ""
         self.remix_userkey = ""
         self._session: AsyncSession | None = None
+        self.last_status: int | None = None
         self._proxies = self._fold_proxies(proxies)
         self._pending_credentials = None
         self._pending_tokens = None
@@ -116,7 +135,8 @@ class Zlibrary:
             cookies=cookies or self._cookies,
             timeout=self.timeout,
         )
-        return response.json()
+        self.last_status = response.status_code
+        return _json_payload(response, path)
 
     async def _post(self, path: str, data: dict = None, override: bool = False) -> dict:
         if not self.is_logged_in() and not override:
@@ -128,7 +148,8 @@ class Zlibrary:
             cookies=self._cookies,
             timeout=self.timeout,
         )
-        return response.json()
+        self.last_status = response.status_code
+        return _json_payload(response, path)
 
     async def login(self, email: str, password: str) -> dict:
         return self._set_values(

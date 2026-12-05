@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from env_config import load_zlibrary_env, ENV_FILE
+from Zlibrary import WafBlocked, Zlibrary
 from zlibrary_async import ZlibClient
 from zlibrary_async_const import (
     DEFAULT_DOMAIN,
@@ -25,6 +26,7 @@ from zlibrary_async_const import (
 ZLIB_TIMEOUT_SECONDS = 90.0
 ZLIB_ERROR_STATUS = {
     "login_failed": 401,
+    "waf_blocked": 502,
     "no_profile": 409,
     "parse_failed": 502,
     "config_error": 400,
@@ -44,6 +46,46 @@ async def lifespan(application: FastAPI):
 app = FastAPI(lifespan=lifespan)
 app.state.zlib_client = None
 app.state.zlib_fingerprint = None
+app.state.eapi_client = None
+app.state.eapi_fingerprint = None
+
+INT_QUERY_PARAMS = {"page", "limit", "yearFrom", "yearTo", "count"}
+
+SECRET_FIELDS = ("remix_userkey", "password")
+
+
+def redact_secrets(value):
+    """Mask credential fields so raw tokens never reach the browser."""
+    if isinstance(value, dict):
+        return {
+            key: ("***" if key in SECRET_FIELDS and val else redact_secrets(val))
+            for key, val in value.items()
+        }
+    if isinstance(value, list):
+        return [redact_secrets(item) for item in value]
+    return value
+
+# Read-only legacy eAPI endpoints exposed for the test panel. Names that mutate the
+# account (save/delete/send-to/update/registration/banner) are intentionally absent.
+EAPI_READ_ONLY = {
+    "profile": ("get_profile", ()),
+    "downloads_left": ("get_downloads_left", ()),
+    "most_popular": ("get_most_popular", ("switch_language",)),
+    "recently": ("get_recently", ()),
+    "recommended": ("get_user_recommended", ()),
+    "downloaded": ("get_user_downloaded", ("order", "page", "limit")),
+    "saved": ("get_user_saved", ("order", "page", "limit")),
+    "info": ("get_info", ("switch_language",)),
+    "extensions": ("get_extensions", ()),
+    "domains": ("get_domains", ()),
+    "languages": ("get_languages", ()),
+    "plans": ("get_plans", ("switch_language",)),
+    "donations": ("get_donations", ()),
+    "search": ("search", ("message", "yearFrom", "yearTo", "languages", "extensions", "order", "page", "limit")),
+    "book_info": ("get_book_info", ("bookid", "hashid", "switch_language")),
+    "book_formats": ("get_book_formats", ("bookid", "hashid")),
+    "similar": ("get_similar", ("bookid", "hashid")),
+}
 
 
 async def get_zlib_client(request: Request, domain: str | None = None) -> ZlibClient:
@@ -65,6 +107,18 @@ async def get_zlib_client(request: Request, domain: str | None = None) -> ZlibCl
 
 
 def zlib_failure(exc: BaseException) -> JSONResponse:
+    if isinstance(exc, WafBlocked):
+        return JSONResponse(
+            status_code=502,
+            content={
+                "ok": False,
+                "error": {
+                    "code": "waf_blocked",
+                    "message": str(exc),
+                    "http_status": exc.status or 502,
+                },
+            },
+        )
     if isinstance(exc, ZlibError):
         code = exc.code
         message = exc.message or str(exc)
@@ -250,6 +304,140 @@ def get_scripts():
             ]
         }
     ]
+
+@app.get("/api/zlib/history")
+async def zlib_history(request: Request, page: int = 1, date_from: str = None, date_to: str = None, domain: str = None):
+    async def handler(client: ZlibClient):
+        from datetime import date as date_type
+
+        def parse(raw: str):
+            return date_type.fromisoformat(raw) if raw else None
+
+        paginator = await client.download_history(
+            page=page, date_from=parse(date_from), date_to=parse(date_to)
+        )
+        return paginator.to_dict()
+
+    return await zlib_view(request, domain, handler)
+
+
+@app.get("/api/zlib/fulltext")
+async def zlib_fulltext(
+    request: Request,
+    q: str = "",
+    phrase: bool = False,
+    words: bool = False,
+    exact: bool = False,
+    count: int = 10,
+    extensions: str = None,
+    langs: str = None,
+    year_from: int = None,
+    year_to: int = None,
+    domain: str = None,
+):
+    async def handler(client: ZlibClient):
+        paginator = await client.full_text_search(
+            q,
+            exact=exact,
+            phrase=phrase,
+            words=words,
+            from_year=year_from,
+            to_year=year_to,
+            lang=_csv(langs),
+            extensions=_csv(extensions),
+            count=count,
+        )
+        return paginator.to_dict()
+
+    return await zlib_view(request, domain, handler)
+
+
+@app.get("/api/zlib/book")
+async def zlib_book(request: Request, book_id: str = "", domain: str = None):
+    async def handler(client: ZlibClient):
+        return {"book": await client.get_by_id(book_id)}
+
+    return await zlib_view(request, domain, handler)
+
+
+@app.post("/api/zlib/logout")
+async def zlib_logout(request: Request):
+    client = request.app.state.zlib_client
+    if client is not None:
+        await client.logout()
+    return {"ok": True, "logged_in": bool(client and client.logged_in)}
+
+
+async def get_eapi_client(request: Request, domain: str | None = None) -> Zlibrary:
+    """Reuse a logged-in legacy client, rebuilt when the configuration changes."""
+    config = load_zlibrary_env()
+    proxies = list(config.get("proxies") or [])
+    host = (domain or "").strip() or None
+    fingerprint = (host, config["email"], config["password"], tuple(proxies))
+
+    client = request.app.state.eapi_client
+    if client is not None and request.app.state.eapi_fingerprint != fingerprint:
+        await client.close()
+        client = None
+    if client is None:
+        client = Zlibrary(proxies=proxies or None, **({"domain": host} if host else {}))
+        await client.login(config["email"], config["password"])
+        request.app.state.eapi_client = client
+        request.app.state.eapi_fingerprint = fingerprint
+    return client
+
+
+@app.get("/api/zlib/eapi")
+async def zlib_eapi_catalog():
+    return {"ok": True, "endpoints": {name: list(params) for name, (_, params) in EAPI_READ_ONLY.items()}}
+
+
+@app.get("/api/zlib/eapi/{endpoint}")
+async def zlib_eapi(endpoint: str, request: Request, domain: str = None):
+    if endpoint not in EAPI_READ_ONLY:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "ok": False,
+                "error": {
+                    "code": "config_error",
+                    "message": "未知的只读接口: %s" % endpoint,
+                    "http_status": 400,
+                },
+            },
+        )
+
+    method_name, allowed = EAPI_READ_ONLY[endpoint]
+    kwargs = {}
+    for name in allowed:
+        raw = request.query_params.get(name)
+        if raw is None or raw == "":
+            continue
+        kwargs[name] = int(raw) if name in INT_QUERY_PARAMS else raw
+
+    async def call():
+        client = await get_eapi_client(request, domain)
+        result = await getattr(client, method_name)(**kwargs)
+        return {
+            "ok": True,
+            "endpoint": endpoint,
+            "domain": client.domain,
+            "last_status": client.last_status,
+            "result": redact_secrets(
+                result if isinstance(result, (dict, list, int, str, type(None))) else str(result)
+            ),
+        }
+
+    try:
+        return await asyncio.wait_for(call(), timeout=ZLIB_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        return zlib_failure(ZlibTimeout("请求超时（%.0fs）" % ZLIB_TIMEOUT_SECONDS))
+    except (WafBlocked, ZlibError) as exc:
+        return zlib_failure(exc)
+    except Exception as exc:
+        return zlib_failure(exc)
+
+
 
 @app.websocket("/api/ws/run/{script_id}")
 async def run_script_websocket(websocket: WebSocket, script_id: str):
