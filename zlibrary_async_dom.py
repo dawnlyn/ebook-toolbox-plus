@@ -98,10 +98,14 @@ def parse_search_page(html: str, mirror: str) -> dict:
             ("filesize", "size"),
             ("rating", "rating"),
             ("quality", "quality"),
+            ("download", "download_url"),
         ):
             value = card.get(attribute)
             if value:
                 item[key] = value.strip() if isinstance(value, str) else value
+
+        if item.get("download_url") and not str(item["download_url"]).startswith("http"):
+            item["download_url"] = "%s%s" % (mirror, item["download_url"])
 
         items.append(item)
 
@@ -330,6 +334,12 @@ def parse_booklist_books_json(payload: str, mirror: str) -> dict:
         item["extension"] = book.get("extension")
         item["size"] = book.get("filesizeString")
         item["rating"] = book.get("qualityScore")
+
+        download = book.get("download")
+        if download:
+            item["download_url"] = (
+                download if str(download).startswith("http") else "%s%s" % (mirror, download)
+            )
         items.append(item)
 
     pagination = document.get("pagination", {}) or {}

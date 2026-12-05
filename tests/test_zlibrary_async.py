@@ -1,0 +1,376 @@
+import asyncio
+import json
+import os
+import tempfile
+import unittest
+from datetime import date
+
+from zlibrary_async import ZlibClient
+from zlibrary_async_const import (
+    EmptyQueryError,
+    Extension,
+    Language,
+    LoginFailed,
+    NoIdError,
+    NoProfileError,
+    OrderOptions,
+    ZlibConfigError,
+)
+import tests.test_zlibrary_async_dom as fixtures
+
+
+LOGIN_OK = json.dumps({"response": {"success": True}})
+LOGIN_REJECTED = json.dumps({"response": {"success": False, "validationError": "Wrong password"}})
+PROFILE_JSON = json.dumps({
+    "success": True,
+    "user": {"id": "4242", "remix_userkey": "rk", "email": "a@b.c",
+             "downloads_today": 20, "downloads_limit": 999},
+})
+
+
+class FakeTransport:
+    def __init__(self, script):
+        self.script = dict(script)
+        self.calls = []
+        self.name = "fake"
+        self.used_browser = False
+
+    async def fetch(self, url, **kwargs):
+        self.calls.append((kwargs.get("method", "GET"), url, kwargs.get("data")))
+        for pattern, payload in self.script.items():
+            if pattern in url:
+                if isinstance(payload, tuple):
+                    status, html = payload
+                else:
+                    status, html = 200, payload
+                return {"status": status, "html": html,
+                        "cookies": {"remix_userid": "4242", "remix_userkey": "rk"},
+                        "transport": "fake"}
+        raise AssertionError("unscripted url: %s" % url)
+
+    async def close(self):
+        return None
+
+
+def client_for(script, domain="z-library.sk"):
+    transport = FakeTransport(script)
+    client = ZlibClient(domain=domain, transport=transport)
+    return client, transport
+
+
+class ConfigTests(unittest.TestCase):
+    def test_domain_whitelist(self):
+        for good in ("z-library.sk", "z-lib.sk", "1lib.sk", "https://z-lib.sk/"):
+            self.assertTrue(ZlibClient(domain=good).mirror.startswith("https://"))
+
+        try:
+            ZlibClient(domain="evil.example.com")
+        except SystemExit:
+            self.fail("bad domain must raise, not terminate")
+        except ZlibConfigError as exc:
+            self.assertIn("Unsupported domain", str(exc))
+            self.assertEqual(exc.code, "config_error")
+            return
+        self.fail("expected ZlibConfigError")
+
+    def test_password_is_never_stored(self):
+        client, _ = client_for({"rpc.php": LOGIN_OK})
+        asyncio.run(client.login("a@b.c", "secret-pw"))
+        self.assertNotIn("secret-pw", json.dumps({k: str(v) for k, v in vars(client).items()}, default=str))
+
+
+class LoginTests(unittest.TestCase):
+    def run_async(self, coro):
+        return asyncio.run(coro)
+
+    def test_login_posts_form_and_reads_remix(self):
+        client, transport = client_for({"rpc.php": LOGIN_OK})
+        profile = self.run_async(client.login("a@b.c", "pw"))
+
+        self.assertTrue(profile["logged_in"])
+        self.assertEqual(profile["remix_userid"], "4242")
+        self.assertEqual(profile["remix_userkey"], "rk")
+        method, url, data = transport.calls[0]
+        self.assertEqual((method, url), ("POST", "https://z-library.sk/rpc.php"))
+        self.assertEqual(data["action"], "login")
+        self.assertEqual(data["isSingleLogin"], 1)
+        self.assertEqual(data["site_mode"], "books")
+        self.assertEqual(data["email"], "a@b.c")
+
+    def test_validation_error_raises_login_failed(self):
+        client, _ = client_for({"rpc.php": LOGIN_REJECTED})
+        with self.assertRaises(LoginFailed) as ctx:
+            self.run_async(client.login("a@b.c", "pw"))
+        self.assertIn("Wrong password", str(ctx.exception))
+        self.assertFalse(client.logged_in)
+
+    def test_html_where_json_expected_raises_login_failed(self):
+        client, _ = client_for({"rpc.php": "<html>blocked</html>"})
+        with self.assertRaises(LoginFailed):
+            self.run_async(client.login("a@b.c", "pw"))
+
+    def test_missing_credentials_raises(self):
+        client, _ = client_for({"rpc.php": LOGIN_OK})
+        with self.assertRaises(LoginFailed):
+            self.run_async(client.login("", ""))
+
+    def test_logout_clears_state(self):
+        client, _ = client_for({"rpc.php": LOGIN_OK})
+        self.run_async(client.login("a@b.c", "pw"))
+        self.run_async(client.logout())
+        self.assertFalse(client.logged_in)
+        with self.assertRaises(NoProfileError):
+            self.run_async(client.search(q="x"))
+
+
+class SearchTests(unittest.TestCase):
+    def run_async(self, coro):
+        return asyncio.run(coro)
+
+    def logged_in(self, script):
+        client, transport = client_for(dict(script, **{"rpc.php": LOGIN_OK}))
+        self.run_async(client.login("a@b.c", "pw"))
+        transport.calls.clear()
+        return client, transport
+
+    def test_requires_login(self):
+        client, _ = client_for({"/s/": fixtures.SEARCH_HTML})
+        with self.assertRaises(NoProfileError):
+            self.run_async(client.search(q="biology"))
+
+    def test_empty_query(self):
+        client, _ = self.logged_in({"/s/": fixtures.SEARCH_HTML})
+        with self.assertRaises(EmptyQueryError):
+            self.run_async(client.search(q=""))
+
+    def test_url_carries_filters(self):
+        client, transport = self.logged_in({"/s/": fixtures.SEARCH_HTML})
+        paginator = self.run_async(client.search(
+            q="The Stranger", exact=True, from_year=1940, to_year=1950,
+            lang=[Language.ENGLISH], extensions=[Extension.EPUB, "pdf"], count=999,
+        ))
+
+        url = transport.calls[0][1]
+        self.assertIn("/s/The%20Stranger?", url)
+        self.assertIn("&e=1", url)
+        self.assertIn("&yearFrom=1940", url)
+        self.assertIn("&yearTo=1950", url)
+        self.assertIn("&languages%5B%5D=english", url)
+        self.assertIn("&extensions%5B%5D=EPUB", url)
+        self.assertIn("&extensions%5B%5D=pdf", url)
+        self.assertEqual(paginator.count, 50)
+        self.assertEqual(len(paginator.result), 3)
+
+    def test_non_list_filters_rejected(self):
+        client, _ = self.logged_in({"/s/": fixtures.SEARCH_HTML})
+        with self.assertRaises(ZlibConfigError):
+            self.run_async(client.search(q="x", lang="english"))
+        with self.assertRaises(ZlibConfigError):
+            self.run_async(client.search(q="x", extensions="epub"))
+
+    def test_non_digit_year_rejected(self):
+        client, _ = self.logged_in({"/s/": fixtures.SEARCH_HTML})
+        with self.assertRaises(ZlibConfigError):
+            self.run_async(client.search(q="x", from_year="19xx"))
+
+    def test_result_items_can_fetch_detail(self):
+        card = fixtures.SEARCH_HTML.replace('id="111"', 'id="111" download="/dl/zzz111"')
+        client, transport = self.logged_in({"/s/": card, "/book/111": fixtures.DETAIL_HTML})
+        paginator = self.run_async(client.search(q="camus"))
+
+        first = paginator.result[0]
+        self.assertEqual(first["download_url"], "https://z-library.sk/dl/zzz111")
+
+        detail = self.run_async(first.fetch())
+        self.assertEqual(detail["name"], "L'Étranger")
+        self.assertIn("/dl/abc123", detail["download_url"])
+
+    def test_full_text_search_validation(self):
+        client, transport = self.logged_in({"/fulltext/": fixtures.SEARCH_HTML})
+        with self.assertRaises(ZlibConfigError):
+            self.run_async(client.full_text_search(q="single"))
+        with self.assertRaises(ZlibConfigError):
+            self.run_async(client.full_text_search(q="two words"))
+        with self.assertRaises(ZlibConfigError):
+            self.run_async(client.full_text_search(q="one", phrase=True))
+
+        paginator = self.run_async(client.full_text_search(q="two words", phrase=True))
+        url = transport.calls[-1][1]
+        self.assertIn("/fulltext/two%20words?", url)
+        self.assertIn("&type=phrase", url)
+        self.assertEqual(len(paginator.result), 3)
+
+
+class LimitsTests(unittest.TestCase):
+    def run_async(self, coro):
+        return asyncio.run(coro)
+
+    def loggedIn(self, script):
+        client, transport = client_for(dict(script, **{"rpc.php": LOGIN_OK}))
+        self.run_async(client.login("a@b.c", "pw"))
+        return client, transport
+
+    def test_eapi_first(self):
+        client, transport = self.loggedIn({"/eapi/user/profile": PROFILE_JSON})
+        limits = self.run_async(client.get_limits())
+
+        self.assertEqual(limits["source"], "eapi")
+        self.assertEqual(limits["daily_amount"], 20)
+        self.assertEqual(limits["daily_allowed"], 999)
+        self.assertEqual(limits["daily_remaining"], 979)
+        self.assertIn("/eapi/user/profile", transport.calls[-1][1])
+
+    def test_falls_back_to_html(self):
+        client, transport = self.loggedIn({
+            "/eapi/user/profile": (200, "<html>not json</html>"),
+            "/users/downloads": fixtures.LIMITS_HTML,
+        })
+        limits = self.run_async(client.get_limits())
+
+        self.assertEqual(limits["source"], "html")
+        self.assertEqual(limits["daily_allowed"], 999)
+        self.assertIn("/users/downloads", transport.calls[-1][1])
+
+    def test_eapi_missing_field_falls_back(self):
+        client, transport = self.loggedIn({
+            "/eapi/user/profile": json.dumps({"user": {"downloads_limit": 999}}),
+            "/users/downloads": fixtures.LIMITS_HTML,
+        })
+        self.assertEqual(self.run_async(client.get_limits())["source"], "html")
+
+
+class DetailAndHistoryTests(unittest.TestCase):
+    def run_async(self, coro):
+        return asyncio.run(coro)
+
+    def loggedIn(self, script):
+        client, transport = client_for(dict(script, **{"rpc.php": LOGIN_OK}))
+        self.run_async(client.login("a@b.c", "pw"))
+        return client, transport
+
+    def test_get_by_id(self):
+        client, transport = self.loggedIn({"/book/5393918/a28f0c": fixtures.DETAIL_HTML})
+        detail = self.run_async(client.get_by_id("5393918/a28f0c"))
+
+        self.assertEqual(detail["name"], "L'Étranger")
+        self.assertIn("/dl/abc123", detail["download_url"])
+        self.assertIn("/book/5393918/a28f0c", transport.calls[-1][1])
+
+    def test_get_by_id_requires_id(self):
+        client, _ = self.loggedIn({})
+        with self.assertRaises(NoIdError):
+            self.run_async(client.get_by_id(""))
+
+    def test_download_history_parses_rows(self):
+        client, _ = self.loggedIn({"/users/dstats.php": fixtures.HISTORY_HTML})
+        paginator = self.run_async(client.download_history(page=2))
+
+        self.assertEqual([i["name"] for i in paginator.result], ["局外人", "鼠疫"])
+        self.assertEqual(paginator.page, 2)
+
+    def test_download_history_validates_arguments(self):
+        client, _ = self.loggedIn({"/users/dstats.php": fixtures.HISTORY_HTML})
+        with self.assertRaises(ZlibConfigError):
+            self.run_async(client.download_history(page="2"))
+        with self.assertRaises(ZlibConfigError):
+            self.run_async(client.download_history(date_from="2026-01-01"))
+        with self.assertRaises(ZlibConfigError):
+            self.run_async(client.download_history(date_to=True))
+
+    def test_download_history_accepts_dates(self):
+        client, transport = self.loggedIn({"/users/dstats.php": fixtures.HISTORY_HTML})
+        self.run_async(client.download_history(date_from=date(2026, 1, 2), date_to=date(2026, 2, 3)))
+        self.assertIn("date_from=26-01-02", transport.calls[-1][1])
+        self.assertIn("date_to=26-02-03", transport.calls[-1][1])
+
+
+class BooklistTests(unittest.TestCase):
+    def run_async(self, coro):
+        return asyncio.run(coro)
+
+    def loggedIn(self, script):
+        client, transport = client_for(dict(script, **{"rpc.php": LOGIN_OK}))
+        self.run_async(client.login("a@b.c", "pw"))
+        transport.calls.clear()
+        return client, transport
+
+    def test_public_and_private_urls(self):
+        client, transport = self.loggedIn({"/booklists?": fixtures.BOOKLIST_HTML})
+        paginator = self.run_async(client.search_public_booklists(q="algo", order=OrderOptions.POPULAR))
+
+        url = transport.calls[0][1]
+        self.assertIn("z-library.sk/booklists?", url)
+        self.assertNotIn("/booklists/my", url)
+        self.assertIn("searchQuery=algo", url)
+        self.assertIn("order=popular", url)
+        self.assertEqual([i["name"] for i in paginator.result], ["译文经典", "另壹单"])
+
+        client, transport = self.loggedIn({"/booklists/my": fixtures.BOOKLIST_HTML})
+        self.run_async(client.search_private_booklists(q="algo"))
+        self.assertIn("/booklists/my?", transport.calls[0][1])
+
+    def test_booklist_books_resolves_id_from_url(self):
+        client, transport = self.loggedIn({"/papi/booklist/": fixtures.BOOKLIST_BOOKS_JSON})
+        result = self.run_async(client.booklist_books(
+            "https://z-library.sk/booklist/9001/abcdef/slug.html", page=2))
+
+        self.assertIn("/papi/booklist/abcdef/get-books/2", transport.calls[-1][1])
+        self.assertEqual(result["page"], 2)
+        self.assertEqual(len(result["items"]), 2)
+
+    def test_booklist_books_accepts_bare_id(self):
+        client, transport = self.loggedIn({"/papi/booklist/": fixtures.BOOKLIST_BOOKS_JSON})
+        self.run_async(client.booklist_books("9001"))
+        self.assertIn("/papi/booklist/9001/get-books/1", transport.calls[-1][1])
+
+    def test_booklist_books_requires_reference(self):
+        client, _ = self.loggedIn({})
+        with self.assertRaises(NoIdError):
+            self.run_async(client.booklist_books(""))
+
+    def test_download_urls_are_reported_but_never_fetched(self):
+        payload = json.loads(fixtures.BOOKLIST_BOOKS_JSON)
+        payload["books"][0]["book"]["download"] = "/dl/secret999"
+        client, transport = self.loggedIn({
+            "/papi/booklist/": json.dumps(payload),
+            "/dl/": "<html>should never be requested</html>",
+        })
+        result = self.run_async(client.booklist_books("9001"))
+
+        self.assertEqual(result["items"][0]["download_url"], "https://z-library.sk/dl/secret999")
+        self.assertEqual(
+            [url for _, url, _ in transport.calls if "/dl/" in url],
+            [],
+            "the client must never request a download url",
+        )
+
+
+class NoSideEffectTests(unittest.TestCase):
+    def test_full_flow_writes_nothing_to_working_directory(self):
+        original = os.getcwd()
+        scratch = tempfile.mkdtemp()
+        try:
+            os.chdir(scratch)
+            client, transport = client_for({
+                "rpc.php": LOGIN_OK,
+                "/s/": fixtures.SEARCH_HTML.replace('id="111"', 'id="111" download="/dl/x1"'),
+                "/book/111": fixtures.DETAIL_HTML,
+                "/eapi/user/profile": PROFILE_JSON,
+            })
+            profile = asyncio.run(client.login("a@b.c", "pw"))
+            paginator = asyncio.run(client.search(q="camus"))
+            detail = asyncio.run(paginator.result[0].fetch())
+            limits = asyncio.run(client.get_limits())
+
+            self.assertTrue(profile["logged_in"])
+            self.assertEqual(len(paginator.result), 3)
+            self.assertEqual(detail["name"], "L'Étranger")
+            self.assertEqual(limits["source"], "eapi")
+            self.assertEqual(os.listdir(scratch), [])
+            asyncio.run(client.close())
+        finally:
+            os.chdir(original)
+
+
+if __name__ == "__main__":
+    unittest.main()
