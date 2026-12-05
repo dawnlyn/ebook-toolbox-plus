@@ -42,7 +42,8 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const lastSeed = useRef(0);
-  const loadedFor = useRef<string | null>(null);
+  const started = useRef(false);
+  const [loadedDomain, setLoadedDomain] = useState<string | null>(null);
   const { selected, toggle, applyTo, invert, clear } = useSelection();
   const { tokens, reload } = useDownloadedTokens(domain, logged);
 
@@ -83,6 +84,7 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
       if (describe(payload)) {
         setBooks(payload.items ?? []);
         setSource('recommended');
+        setLoadedDomain(domain);
         clear();
       }
     } finally {
@@ -117,6 +119,7 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
         const found = payload.items ?? [];
         setBooks(found);
         setSource('search');
+        setLoadedDomain(domain);
         clear();
         if (!found.length) setStatus('没有匹配结果。');
       }
@@ -126,12 +129,26 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
   };
 
   useEffect(() => {
-    if (!logged) return;
-    if (loadedFor.current === domain) return;
-    loadedFor.current = domain;
-    void loadRecommended();
+    if (!logged || started.current) return undefined;
+    started.current = true;
+    let alive = true;
+    // 推迟到微任务，避免在 effect 同步阶段改状态造成级联渲染
+    queueMicrotask(() => {
+      if (alive) void loadRecommended();
+    });
+    return () => {
+      alive = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [logged, domain]);
+  }, [logged]);
+
+  const stale = loadedDomain !== null && loadedDomain !== domain;
+
+  const refresh = () => {
+    void reload();
+    if (source === 'search' && query.trim()) void runSearch(query, filters, mode, phrase);
+    else void loadRecommended();
+  };
 
   useEffect(() => {
     if (!seed.nonce || seed.nonce === lastSeed.current) return;
@@ -181,6 +198,9 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
             看推荐
           </button>
         ) : null}
+        <button type="button" onClick={refresh} disabled={busy || !logged}>
+          刷新
+        </button>
       </div>
 
       <div className="filters">
@@ -230,6 +250,7 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
       </div>
 
       {!logged ? <div className="notice">请先在顶栏登录，登录后这里会显示推荐内容。</div> : null}
+      {stale ? <div className="notice">站点已切换为 {domain}，下方仍是 {loadedDomain} 的结果，点「刷新」重新获取。</div> : null}
       {logged && status ? <div className={source === 'search' && books.length === 0 ? 'notice bad' : 'notice'}>{status}</div> : null}
 
       {logged && books.length ? (
@@ -244,10 +265,7 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
             onToggleAll={applyTo}
             onInvert={invert}
             busy={busy}
-            onResult={(message) => {
-              setStatus(message);
-              if (message.startsWith('下载完成')) void reload();
-            }}
+            onResult={(message) => setStatus(message)}
           />
           <div className="book-wall">
             {tiles.map(({ book, entry }) => (

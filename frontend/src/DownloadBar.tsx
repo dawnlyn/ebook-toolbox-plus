@@ -1,9 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { zlibRequest } from './api';
+import { queueDownloads } from './api';
 import type { ZlibDomain } from './api';
-
-export const BATCH_LIMIT = 50;
 
 export interface DownloadEntry {
   key: string;
@@ -32,13 +30,12 @@ export default function DownloadBar({
   busy = false,
   note,
 }: DownloadBarProps) {
-  const [downloading, setDownloading] = useState(false);
+  const [working, setWorking] = useState(false);
   const keys = entries.map((entry) => entry.key);
   const allChecked = keys.length > 0 && keys.every((key) => selected.has(key));
   const chosen = entries.filter((entry) => selected.has(entry.key));
-  const overLimit = chosen.length > BATCH_LIMIT;
 
-  const download = async () => {
+  const enqueue = async () => {
     const items = chosen
       .filter((entry) => entry.link)
       .map((entry) => ({ link: entry.link, filename_hint: entry.name.slice(0, 60) }));
@@ -48,28 +45,26 @@ export default function DownloadBar({
       return;
     }
 
-    setDownloading(true);
+    setWorking(true);
     try {
-      const payload = await zlibRequest('/api/zlib/download/batch', { domain }, {
-        method: 'POST',
-        body: JSON.stringify({ items, domain }),
-      });
+      const payload = await queueDownloads(items, domain);
       if (payload.ok) {
-        const saved = (payload.saved as unknown[]) ?? [];
-        const skipped = (payload.skipped as unknown[]) ?? [];
-        const failed = (payload.failed as unknown[]) ?? [];
-        onResult(`下载完成：新增 ${saved.length}，已存在 ${skipped.length}，失败 ${failed.length}`);
+        const queued = Number(payload.queued ?? items.length);
+        const skipped = chosen.length - items.length;
+        onResult(
+          `已加入下载队列 ${queued} 项，可在左侧「下载列表」查看进度${skipped ? `；${skipped} 项没有下载入口被跳过` : ''}`
+        );
       } else {
-        onResult(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '下载失败'}`);
+        onResult(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '入队失败'}`);
       }
     } catch (error) {
-      onResult(`下载请求失败：${String(error)}`);
+      onResult(`入队请求失败：${String(error)}`);
     } finally {
-      setDownloading(false);
+      setWorking(false);
     }
   };
 
-  const working = busy || downloading;
+  const disabled = busy || working;
 
   return (
     <div className="toolbar">
@@ -77,22 +72,17 @@ export default function DownloadBar({
         <input
           type="checkbox"
           checked={allChecked}
-          disabled={!keys.length || working}
+          disabled={!keys.length || disabled}
           onChange={(event) => onToggleAll(keys, event.target.checked)}
         />
         全选（{keys.length} 条可见）
       </label>
-      <button type="button" onClick={() => onInvert(keys)} disabled={!keys.length || working}>
+      <button type="button" onClick={() => onInvert(keys)} disabled={!keys.length || disabled}>
         反选
       </button>
-      <button type="button" onClick={() => void download()} disabled={working || !chosen.length || overLimit}>
-        {downloading ? '下载中…' : `下载选中（${chosen.length}）`}
+      <button type="button" onClick={() => void enqueue()} disabled={disabled || !chosen.length}>
+        {working ? '入队中…' : `下载选中（${chosen.length}）`}
       </button>
-      {overLimit ? (
-        <span style={{ fontSize: '0.74rem', color: 'var(--danger-color)' }}>
-          单次最多 {BATCH_LIMIT} 本，请减少选择
-        </span>
-      ) : null}
       {note}
     </div>
   );

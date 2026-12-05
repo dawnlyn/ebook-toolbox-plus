@@ -113,3 +113,76 @@ export function formatSize(extension?: string, size?: string): string {
   const parts = [extension, size].filter((value) => value && String(value).trim());
   return parts.join(' · ');
 }
+
+export type DownloadStatus = 'queued' | 'downloading' | 'done' | 'reused' | 'failed';
+
+export interface DownloadRecord {
+  id: number;
+  name: string;
+  link: string;
+  path: string;
+  domain: string;
+  status: DownloadStatus;
+  bytes_done: number;
+  bytes_total: number;
+  error: string;
+  created_at: string;
+  finished_at: string;
+}
+
+export interface DownloadList extends ZlibEnvelope {
+  records?: DownloadRecord[];
+  running?: number;
+  limit?: number;
+  download_dir?: string;
+}
+
+export interface QueueItem {
+  link: string;
+  filename_hint?: string;
+}
+
+export async function queueDownloads(items: QueueItem[], domain: string, subdir = ''): Promise<ZlibEnvelope> {
+  return zlibRequest('/api/zlib/download', {}, {
+    method: 'POST',
+    body: JSON.stringify({ items, domain, subdir }),
+  });
+}
+
+export async function fetchDownloads(): Promise<DownloadList> {
+  return (await zlibRequest('/api/zlib/downloads')) as DownloadList;
+}
+
+export async function clearDownloads(): Promise<ZlibEnvelope> {
+  return zlibRequest('/api/zlib/downloads/clear', {}, { method: 'POST' });
+}
+
+export const STATUS_LABELS: Record<DownloadStatus, string> = {
+  queued: '排队中',
+  downloading: '下载中',
+  done: '已完成',
+  reused: '已存在',
+  failed: '失败',
+};
+
+export function progressPercent(record: DownloadRecord): number {
+  if (record.status === 'done' || record.status === 'reused') return 100;
+  if (!record.bytes_total) return 0;
+  return Math.min(100, Math.round((record.bytes_done / record.bytes_total) * 100));
+}
+
+export function formatBytes(value: number): string {
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let size = value;
+  let index = 0;
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024;
+    index += 1;
+  }
+  return `${index === 0 ? size : size.toFixed(1)} ${units[index]}`;
+}
+
+export function formatStamp(raw: string): string {
+  if (!raw) return '—';
+  return raw.replace('T', ' ');
+}

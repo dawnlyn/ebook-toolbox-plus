@@ -17,6 +17,7 @@ export default function BooklistsPage({ domain, logged, onOpenBook, onOpenBookli
   const [lists, setLists] = useState<Book[]>([]);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadedDomain, setLoadedDomain] = useState<string | null>(null);
 
   const load = async () => {
     setBusy(true);
@@ -24,6 +25,7 @@ export default function BooklistsPage({ domain, logged, onOpenBook, onOpenBookli
       const payload = await zlibRequest('/api/zlib/booklists', { q: query, count: 10, scope, domain });
       if (payload.ok) {
         setLists(payload.items ?? []);
+        setLoadedDomain(domain);
         setStatus(payload.items?.length ? null : '没有匹配的书单。');
       } else {
         setLists([]);
@@ -45,7 +47,9 @@ export default function BooklistsPage({ domain, logged, onOpenBook, onOpenBookli
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [logged, scope, domain]);
+  }, [logged, scope]);
+
+  const stale = loadedDomain !== null && loadedDomain !== domain;
 
   return (
     <section className="glass-panel" style={{ padding: '1.4rem' }}>
@@ -78,6 +82,7 @@ export default function BooklistsPage({ domain, logged, onOpenBook, onOpenBookli
       </div>
 
       {!logged ? <div className="notice">请先在顶栏登录。</div> : null}
+      {stale ? <div className="notice">站点已切换为 {domain}，下方仍是 {loadedDomain} 的结果，点「刷新」重新获取。</div> : null}
       {logged && status ? <div className="notice">{status}</div> : null}
 
       <div className="list-block" style={{ display: logged ? undefined : 'none' }}>

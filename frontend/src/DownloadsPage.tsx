@@ -1,0 +1,136 @@
+import { useCallback, useEffect, useState } from 'react';
+import { clearDownloads, fetchDownloads, formatBytes, formatStamp, progressPercent, STATUS_LABELS } from './api';
+import type { DownloadList, DownloadRecord } from './api';
+
+const POLL_MS = 1000;
+
+interface Props {
+  logged: boolean;
+  active: boolean;
+}
+
+export default function DownloadsPage({ logged, active }: Props) {
+  const [records, setRecords] = useState<DownloadRecord[]>([]);
+  const [running, setRunning] = useState(0);
+  const [limit, setLimit] = useState(5);
+  const [directory, setDirectory] = useState('');
+  const [status, setStatus] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const payload: DownloadList = await fetchDownloads();
+    if (!payload.ok) {
+      setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '读取失败'}`);
+      return;
+    }
+    setRecords((payload.records as DownloadRecord[]) ?? []);
+    setRunning(Number(payload.running ?? 0));
+    setLimit(Number(payload.limit ?? 5));
+    setDirectory(String(payload.download_dir ?? ''));
+  }, []);
+
+  // 进度页必须反映当下：首次进入与每次切回本页都重新读取，空闲时不做后台轮询
+  useEffect(() => {
+    if (!active) return undefined;
+    let alive = true;
+    // 推迟到微任务，避免在 effect 同步阶段改状态造成级联渲染
+    queueMicrotask(() => {
+      if (alive) void load();
+    });
+    return () => {
+      alive = false;
+    };
+  }, [active, load]);
+
+  // 有任务在跑时自动轮询进度；空闲后停止，之后靠刷新按钮
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = window.setInterval(() => void load(), POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [running, load]);
+
+  const clear = async () => {
+    setBusy(true);
+    try {
+      const payload = await clearDownloads();
+      if (payload.ok) {
+        const removed = Number(payload.removed ?? 0);
+        const still = Number(payload.running ?? 0);
+        setStatus(`已清除 ${removed} 条记录${still ? `，${still} 项仍在下载未清除` : ''}；本地文件不受影响。`);
+      } else {
+        setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '清除失败'}`);
+      }
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="glass-panel" style={{ padding: '1.4rem' }}>
+      <div className="page-head">
+        <h2>下载列表</h2>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          <button type="button" onClick={() => void load()} disabled={busy}>
+            刷新
+          </button>
+          <button type="button" onClick={() => void clear()} disabled={busy || records.length === 0}>
+            清除下载记录
+          </button>
+        </div>
+      </div>
+
+      <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '0.7rem' }}>
+        并发上限 {limit} · 下载中 {running} · {records.length} 条记录
+        {directory ? ` · 目录 ${directory}` : ''}
+      </div>
+
+      {!logged ? <div className="notice">尚未登录，这里显示的是本机已有的下载记录。</div> : null}
+      {status ? <div className="notice">{status}</div> : null}
+
+      {records.length ? (
+        <table className="dl-table">
+          <thead>
+            <tr>
+              <th>编号</th>
+              <th>状态</th>
+              <th>文件名</th>
+              <th>完整路径</th>
+              <th>进度</th>
+              <th>时间</th>
+            </tr>
+          </thead>
+          <tbody>
+            {records.map((record) => (
+              <tr key={record.id} className={record.status === 'failed' ? 'bad' : ''}>
+                <td>{record.id}</td>
+                <td>{STATUS_LABELS[record.status] ?? record.status}</td>
+                <td>
+                  {record.name || '(未命名)'}
+                  {record.error ? <div className="err">{record.error}</div> : null}
+                </td>
+                <td className="path" title={record.path}>
+                  {record.path || '—'}
+                </td>
+                <td>
+                  <div className="meter">
+                    <i style={{ width: `${progressPercent(record)}%` }} />
+                  </div>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                    {progressPercent(record)}% · {formatBytes(record.bytes_done)}
+                    {record.bytes_total ? ` / ${formatBytes(record.bytes_total)}` : ''}
+                  </span>
+                </td>
+                <td title={record.finished_at ? `完成于 ${formatStamp(record.finished_at)}` : undefined}>
+                  {formatStamp(record.created_at)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <div className="empty">还没有下载记录。在首页、书单详情或下载历史里勾选书籍点「下载选中」即可入队。</div>
+      )}
+    </section>
+  );
+}

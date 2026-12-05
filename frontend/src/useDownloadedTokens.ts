@@ -26,9 +26,8 @@ export function useDownloadedTokens(domain: ZlibDomain, logged: boolean) {
   }, [domain]);
 
   useEffect(() => {
-    if (!logged) return undefined;
-    if (started.current === domain) return undefined;
-    started.current = domain;
+    if (!logged || started.current) return undefined;
+    started.current = true;
     let alive = true;
     // 推迟到微任务，避免在 effect 同步阶段改状态造成级联渲染
     queueMicrotask(() => {
@@ -38,7 +37,7 @@ export function useDownloadedTokens(domain: ZlibDomain, logged: boolean) {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [logged, domain]);
+  }, [logged]);
 
   return { tokens, reload };
 }

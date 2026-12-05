@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { zlibRequest } from './api';
+import DownloadBar from './DownloadBar';
+import { useSelection } from './useSelection';
+import { queueDownloads, zlibRequest } from './api';
 import type { Book, ZlibDomain } from './api';
 
 interface Props {
@@ -23,18 +25,22 @@ function toLocalStamp(rawDate?: string, rawTime?: string): string {
   return `${year}-${month}-${day}${rawTime ? ` ${rawTime}` : ''}`;
 }
 
+const PAGE_SIZE = 50;
+
 export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
   const [rows, setRows] = useState<Book[]>([]);
   const [limits, setLimits] = useState<Limits | null>(null);
   const [titleFilter, setTitleFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [page, setPage] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [exhausted, setExhausted] = useState(false);
-  const PAGE_SIZE = 50;
+  const [loadedDomain, setLoadedDomain] = useState<string | null>(null);
+  const { selected, toggle, applyTo, invert } = useSelection();
+
+  const keyOf = (row: Book, index: number) => String(row.download_url ?? row.url ?? `row-${index}`);
 
   const refresh = async () => {
     setBusy(true);
@@ -48,7 +54,9 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
         setStatus(`${history.error?.code ?? 'unknown'}：${history.error?.message ?? '读取失败'}`);
         setRows([]);
       } else {
+        // 刷新只取第一页，之前追加的页收回，需要时再点加载下一页
         setRows(history.items ?? []);
+        setLoadedDomain(domain);
         setPage(1);
         setExhausted((history.items ?? []).length < PAGE_SIZE);
         if (!(history.items ?? []).length) setStatus('该条件下没有下载记录。');
@@ -70,7 +78,7 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [logged, domain]);
+  }, [logged]);
 
   const loadMore = async () => {
     if (busy || exhausted || page === 0) return;
@@ -104,65 +112,29 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
     return rows.filter((row) => String(row.name ?? '').toLowerCase().includes(needle));
   }, [rows, titleFilter]);
 
-  const keyOf = (row: Book, index: number) => String(row.download_url ?? row.url ?? `row-${index}`);
-
-  const allChecked = visible.length > 0 && visible.every((row, index) => selected.has(keyOf(row, index)));
-
-  const toggleAll = (next: boolean) => {
-    const clone = new Set(selected);
-    visible.forEach((row, index) => {
-      const key = keyOf(row, index);
-      if (next) clone.add(key);
-      else clone.delete(key);
-    });
-    setSelected(clone);
-  };
-
-  const invert = () => {
-    const clone = new Set(selected);
-    visible.forEach((row, index) => {
-      const key = keyOf(row, index);
-      if (clone.has(key)) clone.delete(key);
-      else clone.add(key);
-    });
-    setSelected(clone);
-  };
-
-  const download = async (items: Array<Record<string, string>>) => {
-    if (!items.length) {
-      setStatus('没有选中任何书籍。');
-      return;
-    }
-    setBusy(true);
-    setStatus(null);
-    try {
-      const payload = await zlibRequest('/api/zlib/download/batch', { domain }, {
-        method: 'POST',
-        body: JSON.stringify({ items, domain }),
-      });
-      if (payload.ok) {
-        const saved = (payload.saved as unknown[]) ?? [];
-        const skipped = (payload.skipped as unknown[]) ?? [];
-        const failed = (payload.failed as unknown[]) ?? [];
-        setStatus(`下载完成：新增 ${saved.length}，已存在 ${skipped.length}，失败 ${failed.length}`);
-      } else {
-        setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '下载失败'}`);
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const selectedItems = () =>
-    visible
-      .map((row, index) => ({ row, key: keyOf(row, index) }))
-      .filter(({ key }) => selected.has(key))
-      .map(({ row }) => ({
+  const entries = useMemo(
+    () =>
+      visible.map((row, index) => ({
+        key: keyOf(row, index),
         link: String(row.download_url ?? ''),
-        filename_hint: String(row.name ?? '').slice(0, 60),
-      }))
-      .filter((entry) => entry.link);
+        name: String(row.name ?? ''),
+      })),
+    [visible]
+  );
 
+  const downloadOne = async (row: Book) => {
+    const payload = await queueDownloads(
+      [{ link: String(row.download_url ?? ''), filename_hint: String(row.name ?? '').slice(0, 60) }],
+      domain
+    );
+    setStatus(
+      payload.ok
+        ? `已加入下载队列，编号 ${((payload.ids as number[]) ?? []).join('、')}`
+        : `${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '入队失败'}`
+    );
+  };
+
+  const stale = loadedDomain !== null && loadedDomain !== domain;
   const percent = limits && limits.daily_allowed
     ? Math.min(100, Math.round(((limits.daily_amount ?? 0) / limits.daily_allowed) * 100))
     : 0;
@@ -199,7 +171,7 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
           <input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} />
         </label>
         <button type="button" onClick={() => void refresh()} disabled={busy || !logged}>
-          {busy ? '读取中…' : '应用时间筛选'}
+          {busy ? '读取中…' : '刷新（只取第一页）'}
         </button>
         <button
           type="button"
@@ -213,23 +185,23 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
         </button>
       </div>
 
-      <div className="toolbar">
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', fontSize: '0.8rem' }}>
-          <input type="checkbox" checked={allChecked} onChange={(event) => toggleAll(event.target.checked)} />
-          全选（{visible.length} 条可见）
-        </label>
-        <button type="button" onClick={invert} disabled={!visible.length}>
-          反选
-        </button>
-        <button type="button" onClick={() => void download(selectedItems())} disabled={busy || selected.size === 0}>
-          下载选中（{selected.size}）
-        </button>
-        <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
-          已加载 {rows.length} 条{exhausted ? '，已到末尾' : ''}
-        </span>
-      </div>
+      <DownloadBar
+        domain={domain}
+        entries={entries}
+        selected={selected}
+        onToggleAll={applyTo}
+        onInvert={invert}
+        busy={busy}
+        onResult={(message) => setStatus(message)}
+        note={
+          <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+            已加载 {rows.length} 条{exhausted ? '，已到末尾' : ''}
+          </span>
+        }
+      />
 
       {!logged ? <div className="notice">请先在顶栏登录。</div> : null}
+      {stale ? <div className="notice">站点已切换为 {domain}，下方仍是 {loadedDomain} 的记录，点「刷新」重新获取。</div> : null}
       {logged && status ? <div className="notice">{status}</div> : null}
 
       {visible.length ? (
@@ -241,12 +213,7 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
                 <input
                   type="checkbox"
                   checked={selected.has(key)}
-                  onChange={(event) => {
-                    const clone = new Set(selected);
-                    if (event.target.checked) clone.add(key);
-                    else clone.delete(key);
-                    setSelected(clone);
-                  }}
+                  onChange={(event) => toggle(key, event.target.checked)}
                 />
                 <span className="idx">{index + 1}</span>
                 <span className="when">{toLocalStamp(row.date, row.time)}</span>
@@ -257,14 +224,7 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
                   type="button"
                   style={{ padding: '0.25rem 0.6rem', fontSize: '0.74rem' }}
                   disabled={busy || !row.download_url}
-                  onClick={() =>
-                    void download([
-                      {
-                        link: String(row.download_url ?? ''),
-                        filename_hint: String(row.name ?? '').slice(0, 60),
-                      },
-                    ])
-                  }
+                  onClick={() => void downloadOne(row)}
                 >
                   下载
                 </button>

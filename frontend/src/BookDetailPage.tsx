@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import CoverTile from './CoverTile';
 import { useDownloadedTokens } from './useDownloadedTokens';
-import { authorNames, zlibRequest } from './api';
+import { authorNames, queueDownloads, zlibRequest } from './api';
 import type { Book, ZlibDomain } from './api';
 
 interface Props {
@@ -45,33 +45,38 @@ export default function BookDetailPage({ token, domain, logged, onAuthor }: Prop
   const [similar, setSimilar] = useState<Book[]>([]);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [loadedDomain, setLoadedDomain] = useState<string | null>(null);
+  const started = useRef(false);
   const { tokens } = useDownloadedTokens(domain, logged);
 
-  useEffect(() => {
-    if (!logged || !token) return undefined;
-
-    let cancelled = false;
-
-    void (async () => {
-      setBusy(true);
-      try {
-        const payload = await zlibRequest('/api/zlib/book', { book_id: token, domain });
-        if (cancelled) return;
-        if (payload.ok) {
-          setBook((payload.book as Book) ?? null);
-          setStatus(null);
-        } else {
-          setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '读取失败'}`);
-        }
-      } finally {
-        if (!cancelled) setBusy(false);
+  const load = useCallback(async () => {
+    setBusy(true);
+    try {
+      const payload = await zlibRequest('/api/zlib/book', { book_id: token, domain });
+      if (payload.ok) {
+        setBook((payload.book as Book) ?? null);
+        setLoadedDomain(domain);
+        setStatus(null);
+      } else {
+        setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '读取失败'}`);
       }
-    })();
+    } finally {
+      setBusy(false);
+    }
+  }, [token, domain]);
 
+  useEffect(() => {
+    if (!logged || !token || started.current) return undefined;
+    started.current = true;
+    let alive = true;
+    // 推迟到微任务，避免在 effect 同步阶段改状态造成级联渲染
+    queueMicrotask(() => {
+      if (alive) void load();
+    });
     return () => {
-      cancelled = true;
+      alive = false;
     };
-  }, [token, domain, logged]);
+  }, [logged, token, load]);
 
   const loadSimilar = async () => {
     const numeric = book?.id != null ? String(book.id) : '';
@@ -103,23 +108,21 @@ export default function BookDetailPage({ token, domain, logged, onAuthor }: Prop
     setBusy(true);
     setNote(null);
     try {
-      const payload = await zlibRequest('/api/zlib/download', {}, {
-        method: 'POST',
-        body: JSON.stringify({
-          link: String(book.download_url),
-          filename_hint: String(book.name ?? '').slice(0, 60),
-          domain,
-        }),
-      });
+      const payload = await queueDownloads(
+        [{ link: String(book.download_url), filename_hint: String(book.name ?? '').slice(0, 60) }],
+        domain
+      );
       setNote(
         payload.ok
-          ? `已保存到 ${String((payload as Record<string, unknown>).path ?? '')}`
-          : `${payload.error?.code}：${payload.error?.message}`
+          ? `已加入下载队列，编号 ${((payload.ids as number[]) ?? []).join('、')}，进度见左侧「下载列表」`
+          : `${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '入队失败'}`
       );
     } finally {
       setBusy(false);
     }
   };
+
+  const stale = loadedDomain !== null && loadedDomain !== domain;
 
   const authors = book ? authorNames(book) : [];
   const extras = book
@@ -130,10 +133,16 @@ export default function BookDetailPage({ token, domain, logged, onAuthor }: Prop
     <section className="glass-panel" style={{ padding: '1.4rem' }}>
       <div className="page-head">
         <h2>书籍详情</h2>
-        <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>{token}</span>
+        <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
+          <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>{token}</span>
+          <button type="button" onClick={() => void load()} disabled={busy || !token}>
+            刷新
+          </button>
+        </div>
       </div>
 
       {!logged ? <div className="notice">请先在顶栏登录。</div> : null}
+      {stale ? <div className="notice">站点已切换为 {domain}，本页仍是 {loadedDomain} 的结果，点「刷新」重新获取。</div> : null}
       {logged && !token ? <div className="notice bad">缺少书籍标识。</div> : null}
       {status ? <div className="notice bad">{status}</div> : null}
       {note ? <div className="notice">{note}</div> : null}

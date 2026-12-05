@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import CoverTile from './CoverTile';
 import DownloadBar from './DownloadBar';
 import { useDownloadedTokens } from './useDownloadedTokens';
@@ -20,7 +20,7 @@ export default function BooklistDetailPage({ listUrl, domain, logged, onOpenBook
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { selected, toggle, applyTo, invert, clear } = useSelection();
-  const { tokens, reload } = useDownloadedTokens(domain, logged);
+  const { tokens } = useDownloadedTokens(domain, logged);
 
   const tiles = useMemo(
     () =>
@@ -38,32 +38,45 @@ export default function BooklistDetailPage({ listUrl, domain, logged, onOpenBook
     [books]
   );
 
+  const [loadedDomain, setLoadedDomain] = useState<string | null>(null);
+  const startedFor = useRef<string | null>(null);
+
+  const load = useCallback(async () => {
+    setBusy(true);
+    try {
+      const payload = await zlibRequest('/api/zlib/booklists/books', { list_url: listUrl, page, domain });
+      if (payload.ok) {
+        setBooks(payload.items ?? []);
+        setLoadedDomain(domain);
+        clear();
+        setStatus(payload.items?.length ? null : '该书单暂时没有可显示的内容。');
+      } else {
+        setBooks([]);
+        clear();
+        setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '读取失败'}`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [listUrl, page, domain, clear]);
+
   useEffect(() => {
     if (!logged || !listUrl) return undefined;
-    let cancelled = false;
-    void (async () => {
-      setBusy(true);
-      try {
-        const payload = await zlibRequest('/api/zlib/booklists/books', { list_url: listUrl, page, domain });
-        if (cancelled) return;
-        if (payload.ok) {
-          setBooks(payload.items ?? []);
-          clear();
-          setStatus(payload.items?.length ? null : '该书单暂时没有可显示的内容。');
-        } else {
-          setBooks([]);
-          clear();
-          setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '读取失败'}`);
-        }
-      } finally {
-        if (!cancelled) setBusy(false);
-      }
-    })();
+    // 翻页是按钮驱动的，允许重新获取；换站点不算触发条件
+    const marker = `${listUrl}|${page}`;
+    if (startedFor.current === marker) return undefined;
+    startedFor.current = marker;
+    let alive = true;
+    // 推迟到微任务，避免在 effect 同步阶段改状态造成级联渲染
+    queueMicrotask(() => {
+      if (alive) void load();
+    });
     return () => {
-      cancelled = true;
+      alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listUrl, page, domain, logged]);
+  }, [logged, listUrl, page, load]);
+
+  const stale = loadedDomain !== null && loadedDomain !== domain;
 
   return (
     <section className="glass-panel" style={{ padding: '1.4rem' }}>
@@ -77,11 +90,15 @@ export default function BooklistDetailPage({ listUrl, domain, logged, onOpenBook
           <button type="button" onClick={() => setPage((value) => value + 1)} disabled={busy || books.length === 0}>
             下一页
           </button>
+          <button type="button" onClick={() => void load()} disabled={busy || !listUrl}>
+            刷新
+          </button>
         </div>
       </div>
 
       {!logged ? <div className="notice">请先在顶栏登录。</div> : null}
       {logged && !listUrl ? <div className="notice">缺少书单链接。</div> : null}
+      {stale ? <div className="notice">站点已切换为 {domain}，本页仍是 {loadedDomain} 的结果，点「刷新」重新获取。</div> : null}
       {status ? <div className="notice">{status}</div> : null}
       {busy && !books.length ? <div className="notice">读取中…</div> : null}
 
@@ -94,10 +111,7 @@ export default function BooklistDetailPage({ listUrl, domain, logged, onOpenBook
             onToggleAll={applyTo}
             onInvert={invert}
             busy={busy}
-            onResult={(message) => {
-              setStatus(message);
-              if (message.startsWith('下载完成')) void reload();
-            }}
+            onResult={(message) => setStatus(message)}
           />
           <div className="book-wall">
             {tiles.map(({ book, entry }) => (
