@@ -1,6 +1,7 @@
 import './App.css';
 import SettingsPanel from './SettingsPanel';
 import ScriptRunner from './ScriptRunner';
+import ZlibApiTester from './ZlibApiTester';
 
 function App() {
   return (
@@ -11,6 +12,7 @@ function App() {
       </header>
 
       <SettingsPanel />
+      <ZlibApiTester />
       <ScriptRunner />
     </div>
   );
