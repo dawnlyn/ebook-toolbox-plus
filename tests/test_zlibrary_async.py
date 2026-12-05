@@ -270,14 +270,14 @@ class DetailAndHistoryTests(unittest.TestCase):
             self.run_async(client.get_by_id(""))
 
     def test_download_history_parses_rows(self):
-        client, _ = self.loggedIn({"/users/dstats.php": fixtures.HISTORY_HTML})
+        client, _ = self.loggedIn({"/users/downloads": fixtures.HISTORY_HTML})
         paginator = self.run_async(client.download_history(page=2))
 
         self.assertEqual([i["name"] for i in paginator.result], ["局外人", "鼠疫"])
         self.assertEqual(paginator.page, 2)
 
     def test_download_history_validates_arguments(self):
-        client, _ = self.loggedIn({"/users/dstats.php": fixtures.HISTORY_HTML})
+        client, _ = self.loggedIn({"/users/downloads": fixtures.HISTORY_HTML})
         with self.assertRaises(ZlibConfigError):
             self.run_async(client.download_history(page="2"))
         with self.assertRaises(ZlibConfigError):
@@ -286,10 +286,25 @@ class DetailAndHistoryTests(unittest.TestCase):
             self.run_async(client.download_history(date_to=True))
 
     def test_download_history_accepts_dates(self):
-        client, transport = self.loggedIn({"/users/dstats.php": fixtures.HISTORY_HTML})
+        client, transport = self.loggedIn({"/users/downloads": fixtures.HISTORY_HTML})
         self.run_async(client.download_history(date_from=date(2026, 1, 2), date_to=date(2026, 2, 3)))
-        self.assertIn("date_from=26-01-02", transport.calls[-1][1])
-        self.assertIn("date_to=26-02-03", transport.calls[-1][1])
+        self.assertIn("date_from=2026-01-02", transport.calls[-1][1])
+        self.assertIn("date_to=2026-02-03", transport.calls[-1][1])
+        self.assertIn("/users/downloads", transport.calls[-1][1])
+
+    def test_single_date_is_treated_as_no_range(self):
+        client, transport = self.loggedIn({"/users/downloads": fixtures.HISTORY_HTML})
+        paginator = self.run_async(client.download_history(date_from=date(2026, 1, 2)))
+
+        url = transport.calls[-1][1]
+        self.assertIn("date_from=&date_to=", url)
+        self.assertNotIn("2026-01-02", url)
+        self.assertEqual(len(paginator.result), 2)
+
+        client, transport = self.loggedIn({"/users/downloads": fixtures.HISTORY_HTML})
+        self.run_async(client.download_history(date_to=date(2026, 2, 3)))
+        self.assertIn("date_from=&date_to=", transport.calls[-1][1])
+        self.assertNotIn("2026-02-03", transport.calls[-1][1])
 
 
 class BooklistTests(unittest.TestCase):

@@ -290,12 +290,17 @@ class ZlibClient:
             if value is not None and not isinstance(value, date):
                 raise ZlibConfigError("date_from/date_to must be datetime.date")
 
-        url = "%s%s?date_from=%s&date_to=%s" % (
-            self.mirror,
-            DOWNLOAD_HISTORY_PATH,
-            date_from.strftime("%y-%m-%d") if date_from else "",
-            date_to.strftime("%y-%m-%d") if date_to else "",
-        )
+        # A date range is only meaningful when both ends are present; a single
+        # endpoint falls back to an unfiltered query.
+        if date_from and date_to:
+            span = "&date_from=%s&date_to=%s" % (
+                date_from.strftime("%Y-%m-%d"),
+                date_to.strftime("%Y-%m-%d"),
+            )
+        else:
+            span = "&date_from=&date_to="
+
+        url = "%s%s?%s" % (self.mirror, DOWNLOAD_HISTORY_PATH, span.lstrip("&"))
         paginator = DownloadsPaginator(url, 10, self.transport, self.mirror)
         paginator.page = max(1, page)
         await paginator.init()

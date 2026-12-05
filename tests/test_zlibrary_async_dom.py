@@ -72,9 +72,9 @@ LIMITS_EMPTY_HTML = "<html><body><div class='other'>x</div></body></html>"
 
 HISTORY_HTML = """<html><body><div class="dstats-content"><table>
 <tr class="dstats-row"><td><div class="book-title"><a href="/book/aaa/x.html">局外人</a></div></td>
-<td class="lg-w-120">30.11.2026<p>14:24</p><a href="/dl/aaa">dl</a></td></tr>
+<td class="lg-w-120"><span class="hidden-xs">30.11.2026</span><span class="visible-xs">30.11.26</span><p>14:24</p><a href="/dl/aaa">dl</a></td></tr>
 <tr class="dstats-row"><td><div class="book-title"><a href="/book/bbb/y.html">鼠疫</a></div></td>
-<td class="lg-w-120">01.12.2026</td></tr>
+<td class="lg-w-120"><span class="hidden-xs">01.12.2026</span></td></tr>
 </table></div></body></html>"""
 HISTORY_EMPTY_HTML = ("<html><body><div class='dstats-content'>"
                       "<p>Downloads not found</p></div></body></html>")
@@ -219,7 +219,10 @@ class ParseDownloadHistoryTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["name"], "局外人")
         self.assertEqual(rows[0]["url"], "%s/book/aaa/x.html" % MIRROR)
-        self.assertIn("30.11.2026", rows[0]["date"])
+        self.assertEqual(rows[0]["date"], "30.11.2026")
+        self.assertEqual(rows[0]["time"], "14:24")
+        self.assertEqual(rows[1]["date"], "01.12.2026")
+        self.assertNotIn("time", rows[1])
 
     def test_empty_notice_is_empty_list(self):
         self.assertEqual(dom.parse_download_history_page(HISTORY_EMPTY_HTML, MIRROR), [])

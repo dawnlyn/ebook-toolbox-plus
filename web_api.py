@@ -155,7 +155,10 @@ async def zlib_view(request: Request, domain: str | None, handler):
         payload["ok"] = True
         return payload
 
-    return await zlib_call(runner())
+    try:
+        return await zlib_call(runner())
+    except Exception as exc:  # never hand the browser a bare 500 page
+        return zlib_failure(exc)
 
 
 @app.post("/api/zlib/login")
@@ -310,11 +313,20 @@ async def zlib_history(request: Request, page: int = 1, date_from: str = None, d
     async def handler(client: ZlibClient):
         from datetime import date as date_type
 
-        def parse(raw: str):
-            return date_type.fromisoformat(raw) if raw else None
+        def parse(raw: str, label: str):
+            if not raw:
+                return None
+            try:
+                return date_type.fromisoformat(raw)
+            except ValueError as exc:
+                raise ZlibConfigError(
+                    "%s 应为 YYYY-MM-DD 格式，收到: %s" % (label, raw)
+                ) from exc
 
         paginator = await client.download_history(
-            page=page, date_from=parse(date_from), date_to=parse(date_to)
+            page=page,
+            date_from=parse(date_from, "date_from"),
+            date_to=parse(date_to, "date_to"),
         )
         return paginator.to_dict()
 

@@ -247,7 +247,20 @@ def parse_download_history_page(html: str, mirror: str) -> list:
     for row in box.find_all("tr", {"class": "dstats-row"}):
         item = BookItem(mirror=mirror)
         item["name"] = _text(row.find("div", {"class": "book-title"}))
-        item["date"] = _text(row.find("td", {"class": "lg-w-120"}))
+
+        # The date cell carries the same date twice (wide and narrow layouts)
+        # plus a separate time paragraph; take the wide form and keep time apart.
+        cell = row.find("td", {"class": "lg-w-120"})
+        if cell is not None:
+            wide = cell.find("span", {"class": "hidden-xs"})
+            if wide is not None:
+                item["date"] = wide.get_text(strip=True)
+                moment = cell.find("p")
+                if moment is not None:
+                    item["time"] = moment.get_text(strip=True)
+            else:
+                item["date"] = cell.get_text(" ", strip=True)
+
         anchor = row.find("a")
         if anchor is not None:
             item["url"] = "%s%s" % (mirror, anchor.get("href"))
