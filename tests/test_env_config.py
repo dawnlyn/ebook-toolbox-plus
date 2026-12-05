@@ -97,7 +97,16 @@ class EnvConfigTests(unittest.TestCase):
 
         self.assertEqual(
             sorted(config),
-            ["domain", "download_dir", "email", "password", "proxies", "remix_userid", "remix_userkey"],
+            [
+                "domain",
+                "download_concurrency",
+                "download_dir",
+                "email",
+                "password",
+                "proxies",
+                "remix_userid",
+                "remix_userkey",
+            ],
         )
         self.assertEqual(config["proxies"], [])
 
@@ -129,6 +138,30 @@ class EnvConfigTests(unittest.TestCase):
         self.assertEqual(config["email"], "")
         self.assertEqual(config["proxies"], [])
         self.assertEqual(config["download_dir"], "")
+
+
+    def test_download_concurrency_defaults_to_five(self):
+        module = load_module("env_config", REPO_ROOT / "env_config.py")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            env_path = Path(temp_dir) / ".env"
+            env_path.write_text("ZLIBRARY_EMAIL=a@b.c\n", encoding="utf-8")
+            config = module.load_zlibrary_env(env_path)
+        self.assertEqual(config["download_concurrency"], 5)
+
+    def test_download_concurrency_is_read_and_clamped(self):
+        module = load_module("env_config", REPO_ROOT / "env_config.py")
+        for raw, expected in (("12", 12), ("1", 1), ("100", 100), ("0", 1), ("-3", 1), ("500", 100), ("abc", 5), ("", 5)):
+            with tempfile.TemporaryDirectory() as temp_dir:
+                env_path = Path(temp_dir) / ".env"
+                env_path.write_text("ZLIBRARY_DOWNLOAD_CONCURRENCY=%s\n" % raw, encoding="utf-8")
+                config = module.load_zlibrary_env(env_path)
+            self.assertEqual(config["download_concurrency"], expected, raw)
+
+    def test_clamp_concurrency_helper(self):
+        module = load_module("env_config", REPO_ROOT / "env_config.py")
+        self.assertEqual(module.clamp_concurrency("7"), 7)
+        self.assertEqual(module.clamp_concurrency(None), 5)
+        self.assertEqual(module.clamp_concurrency(200), 100)
 
 
 if __name__ == "__main__":

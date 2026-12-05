@@ -3,6 +3,19 @@ from pathlib import Path
 
 ENV_FILE = Path(__file__).resolve().parent / ".env"
 
+DOWNLOAD_CONCURRENCY_DEFAULT = 5
+DOWNLOAD_CONCURRENCY_MIN = 1
+DOWNLOAD_CONCURRENCY_MAX = 100
+
+
+def clamp_concurrency(value) -> int:
+    """Keep the parallel download count inside the supported range."""
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return DOWNLOAD_CONCURRENCY_DEFAULT
+    return max(DOWNLOAD_CONCURRENCY_MIN, min(DOWNLOAD_CONCURRENCY_MAX, number))
+
 
 def _parse_env_line(line: str):
     stripped = line.strip()
@@ -36,6 +49,7 @@ def load_zlibrary_env(env_path: Path | None = None) -> dict[str, object]:
         "proxies": [],
         "domain": "",
         "download_dir": "",
+        "download_concurrency": DOWNLOAD_CONCURRENCY_DEFAULT,
     }
 
     if not env_path.exists():
@@ -61,5 +75,7 @@ def load_zlibrary_env(env_path: Path | None = None) -> dict[str, object]:
                 config["domain"] = value.strip()
             elif key == "ZLIBRARY_DOWNLOAD_DIR":
                 config["download_dir"] = value.strip().replace("\\", "/")
+            elif key == "ZLIBRARY_DOWNLOAD_CONCURRENCY":
+                config["download_concurrency"] = clamp_concurrency(value)
 
     return config
