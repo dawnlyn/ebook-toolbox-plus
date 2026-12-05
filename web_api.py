@@ -351,6 +351,7 @@ async def run_script_websocket(websocket: WebSocket, script_id: str):
         if use_clipboard:
             clipboard_repr = repr(clipboard_text)
             script_code = preamble + dedent(f"""\
+                import asyncio
                 from collect_ebooks_with_booklists import process_ebooks
 
                 search_dir = r"{search_dir}"
@@ -367,6 +368,7 @@ async def run_script_websocket(websocket: WebSocket, script_id: str):
             """)
         else:
             script_code = preamble + dedent(f"""\
+                import asyncio
                 from collect_ebooks_with_booklists import process_ebooks
 
                 list_dir = r"{list_dir}"
