@@ -4,10 +4,11 @@ import os
 import tempfile
 import unittest
 from datetime import date
+from pathlib import Path
 
 from zlibrary_async import ZlibClient
 from zlibrary_async_const import (
-    EmptyQueryError,
+        EmptyQueryError,
     Extension,
     Language,
     LoginFailed,
@@ -18,6 +19,8 @@ from zlibrary_async_const import (
     ZlibConfigError,
 )
 import tests.test_zlibrary_async_dom as fixtures
+
+BS = chr(92)
 
 
 LOGIN_OK = json.dumps({"response": {"success": True}})
@@ -367,6 +370,107 @@ class BooklistTests(unittest.TestCase):
             "the client must never request a download url",
         )
 
+
+class BinaryDownloadTests(unittest.TestCase):
+    """A challenge page must never be persisted in place of a book file."""
+
+    class BinaryTransport:
+        name = "fake"
+        used_browser = False
+        waf_solved = 0
+        last_status = 200
+
+        def __init__(self):
+            self.urls = []
+
+        async def fetch(self, url, **kwargs):
+            self.urls.append(url)
+            return {"status": 200, "html": "", "cookies": {}, "transport": "fake"}
+
+        async def fetch_binary(self, url, dest_path):
+            from pathlib import Path
+
+            self.urls.append(("BIN", url))
+            target = Path(dest_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"PK0304 book bytes")
+            return {
+                "path": str(target),
+                "bytes": 15,
+                "reused": False,
+                "content_type": "application/epub+zip",
+                "suggested_filename": "",
+                "transport": "fake",
+            }
+
+        async def close(self):
+            return None
+
+    def run_async(self, coro):
+        return asyncio.run(coro)
+
+    def loggedIn(self, transport):
+        client = ZlibClient(domain="z-library.sk", transport=transport)
+        client.logged_in = True
+        return client
+
+    def test_download_writes_into_the_configured_directory(self):
+        transport = self.BinaryTransport()
+        client = self.loggedIn(transport)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            client.set_download_dir(temp_dir)
+            outcome = self.run_async(client.download_book("https://z-library.sk/dl/abc123"))
+
+            self.assertEqual(transport.urls, [("BIN", "https://z-library.sk/dl/abc123")])
+            self.assertTrue(outcome["path"].replace(BS, "/").endswith("abc123"))
+            self.assertEqual(outcome["bytes"], 15)
+            self.assertFalse(outcome["reused"])
+
+    def test_bare_token_is_expanded_and_hint_is_sanitized(self):
+        transport = self.BinaryTransport()
+        client = self.loggedIn(transport)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            client.set_download_dir(temp_dir)
+            outcome = self.run_async(
+                client.download_book("abc/..evil", filename_hint="sub/dir:name.epub")
+            )
+            self.assertEqual(transport.urls[0][1], "https://z-library.sk/dl/abc/..evil")
+            written = Path(outcome["path"])
+            self.assertNotIn("/", written.name)
+            self.assertNotIn(BS, written.name)
+            self.assertNotIn(":", written.name)
+            # 净化后的文件名必须仍落在配置的下载目录里，不能穿越路径
+            self.assertEqual(written.parent.resolve(), Path(temp_dir).resolve())
+
+    def test_existing_file_is_reused_without_a_request(self):
+        transport = self.BinaryTransport()
+        client = self.loggedIn(transport)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            client.set_download_dir(temp_dir)
+            first = self.run_async(client.download_book("https://x/dl/keep", filename_hint="keep.epub"))
+            calls_after_first = len(transport.urls)
+            second = self.run_async(client.download_book("https://x/dl/keep", filename_hint="keep.epub"))
+
+            self.assertFalse(first["reused"])
+            self.assertTrue(second["reused"])
+            self.assertEqual(len(transport.urls), calls_after_first)
+
+    def test_transport_without_binary_support_is_reported(self):
+        client = ZlibClient(domain="z-library.sk", transport=FakeTransport({"rpc.php": LOGIN_OK}))
+        client.logged_in = True
+        with self.assertRaises(ZlibConfigError):
+            self.run_async(client.download_book("https://x/dl/a"))
+
+    def test_missing_download_url_raises(self):
+        client = ZlibClient(domain="z-library.sk", transport=self.BinaryTransport())
+        client.logged_in = True
+        with self.assertRaises(NoIdError):
+            self.run_async(client.download_book(""))
+
+    def test_logged_out_client_refuses_download(self):
+        client = ZlibClient(domain="z-library.sk", transport=self.BinaryTransport())
+        with self.assertRaises(NoProfileError):
+            self.run_async(client.download_book("https://x/dl/a"))
 
 class HttpFailureTests(unittest.TestCase):
     def run_async(self, coro):

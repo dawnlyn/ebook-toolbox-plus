@@ -35,6 +35,7 @@ def load_zlibrary_env(env_path: Path | None = None) -> dict[str, object]:
         "remix_userkey": "",
         "proxies": [],
         "domain": "",
+        "download_dir": "",
     }
 
     if not env_path.exists():
@@ -58,5 +59,7 @@ def load_zlibrary_env(env_path: Path | None = None) -> dict[str, object]:
                 config["proxies"] = [entry.strip() for entry in value.split(",") if entry.strip()]
             elif key == "ZLIBRARY_DOMAIN":
                 config["domain"] = value.strip()
+            elif key == "ZLIBRARY_DOWNLOAD_DIR":
+                config["download_dir"] = value.strip().replace("\\", "/")
 
     return config

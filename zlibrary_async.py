@@ -11,7 +11,8 @@ configuration arrives via ``proxies`` or through :meth:`ZlibClient.from_env`.
 from __future__ import annotations
 
 from datetime import date
-from urllib.parse import quote
+from pathlib import Path
+from urllib.parse import quote, unquote
 
 from zlibrary_async_const import (
     DEFAULT_DOMAIN,
@@ -30,6 +31,8 @@ from zlibrary_async_const import (
     ZlibError,
     normalize_domain,
 )
+from env_config import load_zlibrary_env
+from zlibrary_booklist_workflow import safe_filename
 from zlibrary_async_dom import (
     BooklistPaginator,
     page_html,
@@ -51,6 +54,7 @@ LOGIN_PAYLOAD = {
 }
 
 REMIX_COOKIES = ("remix_userid", "remix_userkey")
+FALLBACK_DOWNLOAD_DIR = Path(__file__).resolve().parent / "output" / "zlibrary"
 
 
 def _as_query_values(values, kind) -> list:
@@ -96,21 +100,32 @@ class ZlibClient:
         self.cookies: dict = {}
         self.profile = None
         self.logged_in = False
+        self.download_dir = self.resolve_download_dir(None)
         self._transport = transport
         self._transport_factory = transport_factory or (
             lambda: Transport(proxies=proxies, impersonate=impersonate, timeout=timeout)
         )
 
+    @staticmethod
+    def resolve_download_dir(explicit: str | None = None) -> Path:
+        if explicit:
+            return Path(explicit)
+        configured = load_zlibrary_env().get("download_dir") or ""
+        return Path(configured) if configured else FALLBACK_DOWNLOAD_DIR
+
+    def set_download_dir(self, directory: str | Path | None):
+        self.download_dir = self.resolve_download_dir(str(directory) if directory else None)
+
     @classmethod
     def from_env(cls, env_path=None, **kwargs):
-        from env_config import load_zlibrary_env
-
         config = load_zlibrary_env(env_path)
-        return cls(
+        client = cls(
             proxies=config.get("proxies") or None,
             domain=config.get("domain") or DEFAULT_DOMAIN,
             **kwargs,
         )
+        client.download_dir = cls.resolve_download_dir(config.get("download_dir") or None)
+        return client
 
     @property
     def diagnostics(self) -> dict:
@@ -189,10 +204,34 @@ class ZlibClient:
         return self.profile
 
     async def login_from_env(self, env_path=None) -> dict:
-        from env_config import load_zlibrary_env
-
         config = load_zlibrary_env(env_path)
         return await self.login(config["email"], config["password"])
+
+    async def download_book(self, link: str, dest_dir=None, filename_hint: str = "") -> dict:
+        """Stream one book file to disk through the challenge-aware transport.
+
+        ``link`` accepts a full ``/dl/...`` url or a bare download token.
+        """
+        self._require_profile()
+        if not link:
+            raise NoIdError("No download link provided.")
+
+        url = link if link.startswith("http") else "%s/dl/%s" % (self.mirror, link.lstrip("/"))
+        directory = Path(dest_dir) if dest_dir else self.download_dir
+        directory.mkdir(parents=True, exist_ok=True)
+
+        name = filename_hint or unquote(url.rstrip("/").split("/")[-1]) or "book"
+        target = directory / safe_filename(name)
+        if target.exists() and target.stat().st_size > 0:
+            return {"path": str(target), "bytes": target.stat().st_size, "reused": True,
+                    "transport": None, "content_type": ""}
+
+        transport = self.transport
+        if not hasattr(transport, "fetch_binary"):
+            raise ZlibConfigError("当前传输层不支持文件下载")
+        outcome = await transport.fetch_binary(url, target)
+        outcome["reused"] = False
+        return outcome
 
     async def logout(self):
         self.cookies = {}

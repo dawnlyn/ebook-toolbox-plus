@@ -11,6 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from env_config import load_zlibrary_env, ENV_FILE
 from Zlibrary import WafBlocked, Zlibrary
+
+BS = chr(92)
 from zlibrary_async import ZlibClient
 from zlibrary_async_const import (
     DEFAULT_DOMAIN,
@@ -450,6 +452,156 @@ async def zlib_eapi(endpoint: str, request: Request, domain: str = None):
         return zlib_failure(exc)
 
 
+
+ALLOWED_DL_PREFIX = "/dl/"
+BACKSLASH = chr(92)
+
+
+def posix_path(value) -> str:
+    """Render a filesystem path with forward slashes in API responses."""
+    return str(value).replace(BACKSLASH, "/")
+
+
+
+def resolve_download_target(client: ZlibClient, link: str) -> str:
+    """Accept only a /dl/ entry point on a whitelisted domain, as a url or bare token."""
+    from urllib.parse import urlparse
+
+    from zlibrary_async_const import DOMAIN_CHOICES
+
+    value = (link or "").strip()
+    if not value:
+        raise ZlibConfigError("缺少下载入口")
+
+    if "://" in value:
+        parsed = urlparse(value)
+        host = (parsed.netloc or "").lower()
+        if host not in DOMAIN_CHOICES:
+            raise ZlibConfigError("下载入口域名不在白名单内: %s" % host)
+        if not (parsed.path or "").startswith(ALLOWED_DL_PREFIX):
+            raise ZlibConfigError("只允许 /dl/ 形式的下载入口")
+        return value
+
+    if value.startswith("/"):
+        value = value.lstrip("/")
+    if value.startswith("dl/"):
+        value = value[len("dl/"):]
+    if "/" in value or "\\" in value or ".." in value:
+        raise ZlibConfigError("下载 token 不能包含路径分隔符")
+    return "%s%s%s" % (client.mirror, ALLOWED_DL_PREFIX, value)
+
+
+def sanitize_subdir(raw: str | None) -> str:
+    from zlibrary_booklist_workflow import safe_filename
+
+    name = (raw or "").strip().replace("..", "_")
+    return safe_filename(name) if name else ""
+
+
+@app.post("/api/zlib/download")
+async def zlib_download(request: Request, payload: dict):
+    client = await get_zlib_client(request, payload.get("domain"))
+
+    async def call():
+        link = resolve_download_target(client, payload.get("link"))
+        base = client.download_dir
+        sub = sanitize_subdir(payload.get("subdir"))
+        target_dir = (base / sub) if sub else base
+
+        outcome = await client.download_book(
+            link,
+            dest_dir=target_dir,
+            filename_hint=str(payload.get("filename_hint") or ""),
+        )
+        return {
+            "ok": True,
+            "path": posix_path(outcome["path"]),
+            "bytes": outcome["bytes"],
+            "reused": bool(outcome.get("reused")),
+            "domain": client.domain,
+            **client.diagnostics,
+        }
+
+    try:
+        return await zlib_call(call())
+    except Exception as exc:
+        return zlib_failure(exc)
+
+
+@app.post("/api/zlib/download/batch")
+async def zlib_download_batch(request: Request, payload: dict):
+    client = await get_zlib_client(request, payload.get("domain"))
+    items = payload.get("items") or []
+    if not isinstance(items, list) or not items:
+        return JSONResponse(
+            status_code=400,
+            content={"ok": False, "error": {"code": "config_error", "message": "items 不能为空", "http_status": 400}},
+        )
+    if len(items) > 50:
+        return JSONResponse(
+            status_code=400,
+            content={"ok": False, "error": {"code": "config_error", "message": "单次最多 50 本", "http_status": 400}},
+        )
+
+    base = client.download_dir
+    sub = sanitize_subdir(payload.get("subdir"))
+    target_dir = (base / sub) if sub else base
+
+    async def call():
+        saved = []
+        failed = []
+        skipped = []
+        for entry in items:
+            link = entry.get("link") if isinstance(entry, dict) else str(entry)
+            hint = str(entry.get("filename_hint") or "") if isinstance(entry, dict) else ""
+            try:
+                target = resolve_download_target(client, link)
+            except ZlibConfigError as exc:
+                failed.append({"link": link, "code": exc.code, "message": exc.message})
+                continue
+
+            outcome = await client.download_book(target, dest_dir=target_dir, filename_hint=hint)
+            if outcome.get("reused"):
+                skipped.append({"link": link, "path": posix_path(outcome["path"])})
+            else:
+                saved.append({"link": link, "path": posix_path(outcome["path"]), "bytes": outcome["bytes"]})
+
+            if (await client.get_limits())["daily_remaining"] <= 0:
+                break
+            await asyncio.sleep(1)
+
+        return {
+            "ok": True,
+            "saved": saved,
+            "skipped": skipped,
+            "failed": failed,
+            "domain": client.domain,
+            **client.diagnostics,
+        }
+
+    try:
+        return await zlib_call(call())
+    except Exception as exc:
+        return zlib_failure(exc)
+
+
+@app.get("/api/zlib/download/directory")
+async def zlib_download_directory(request: Request):
+    from env_config import load_zlibrary_env
+
+    config = load_zlibrary_env()
+    client_dir = ZlibClient.resolve_download_dir(config.get("download_dir") or None)
+    listed = []
+    if client_dir.exists():
+        for entry in sorted(client_dir.iterdir(), key=lambda item: item.name)[:200]:
+            if entry.is_file():
+                listed.append({"name": entry.name, "bytes": entry.stat().st_size})
+    return {
+        "ok": True,
+        "directory": posix_path(client_dir),
+        "configured": bool(config.get("download_dir")),
+        "files": listed,
+    }
 
 @app.websocket("/api/ws/run/{script_id}")
 async def run_script_websocket(websocket: WebSocket, script_id: str):

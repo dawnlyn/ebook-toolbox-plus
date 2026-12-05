@@ -2,6 +2,7 @@ import asyncio
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 import zlibrary_transport as tr
 from zlibrary_async_const import ParseFailed, ZlibConfigError
@@ -158,6 +159,75 @@ class CurlTransportTests(unittest.TestCase):
             self.run_async(transport.fetch("https://z-library.sk/"))
         self.run_async(transport.close())
 
+
+class FetchBinaryTests(unittest.TestCase):
+    def run_async(self, coro):
+        return asyncio.run(coro)
+
+    def test_html_body_is_rejected_and_no_file_written(self):
+        class HtmlOnly:
+            status_code = 200
+            content = b"<!DOCTYPE html><html>challenge</html>"
+            headers = {}
+
+        class HtmlSession(FakeSession):
+            async def get(self, url, **kwargs):
+                self.calls.append(("GET", url))
+                return HtmlOnly()
+
+        transport = tr.CurlTransport(session_factory=lambda: HtmlSession([]))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "book.epub"
+            with self.assertRaises(ParseFailed):
+                self.run_async(transport.fetch_binary("https://z-library.sk/dl/x", target))
+            self.assertFalse(target.exists())
+        self.run_async(transport.close())
+
+    def test_binary_success_writes_file_and_reads_filename(self):
+        class OkBinary:
+            status_code = 200
+            content = b"PK0304payload"
+            headers = {"content-disposition": 'attachment; filename="outer.pdf"'}
+
+        class OkSession(FakeSession):
+            async def get(self, url, **kwargs):
+                self.calls.append(("GET", url))
+                return OkBinary()
+
+        transport = tr.CurlTransport(session_factory=lambda: OkSession([]))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "out.bin"
+            outcome = self.run_async(transport.fetch_binary("https://z-library.sk/dl/x", target))
+            self.assertTrue(target.exists())
+            self.assertEqual(target.read_bytes(), b"PK0304payload")
+            self.assertEqual(outcome["bytes"], 13)
+            self.assertEqual(outcome["suggested_filename"], "outer.pdf")
+        self.run_async(transport.close())
+
+    def test_non_200_raises_without_writing(self):
+        class Forbidden:
+            status_code = 403
+            content = b""
+            headers = {}
+
+        class BadSession(FakeSession):
+            async def get(self, url, **kwargs):
+                return Forbidden()
+
+        transport = tr.CurlTransport(session_factory=lambda: BadSession([]))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "x.bin"
+            with self.assertRaises(ParseFailed) as ctx:
+                self.run_async(transport.fetch_binary("https://z-library.sk/dl/x", target))
+            self.assertEqual(ctx.exception.http_status, 403)
+            self.assertFalse(target.exists())
+        self.run_async(transport.close())
+
+    def test_rfc5987_filename_is_percent_decoded(self):
+        got = tr.content_disposition_filename(
+            {"content-disposition": "attachment; filename*=UTF-8''%E5%B1%80%E5%A4%96%E4%BA%BA.pdf"}
+        )
+        self.assertEqual(got, "局外人.pdf")
 
 class TransportFallbackTests(unittest.TestCase):
     def run_async(self, coro):

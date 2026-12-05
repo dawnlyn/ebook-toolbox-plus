@@ -95,8 +95,32 @@ class EnvConfigTests(unittest.TestCase):
             env_path.write_text("ZLIBRARY_SOMETHING_ELSE=x\nSOME_OTHER=1\n", encoding="utf-8")
             config = module.load_zlibrary_env(env_path)
 
-        self.assertEqual(sorted(config), ["domain", "email", "password", "proxies", "remix_userid", "remix_userkey"])
+        self.assertEqual(
+            sorted(config),
+            ["domain", "download_dir", "email", "password", "proxies", "remix_userid", "remix_userkey"],
+        )
         self.assertEqual(config["proxies"], [])
+
+    def test_download_dir_normalizes_backslashes(self):
+        module = load_module("env_config", REPO_ROOT / "env_config.py")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            env_path = Path(temp_dir) / ".env"
+            env_path.write_text(
+                "ZLIBRARY_DOWNLOAD_DIR=E:\\zth\\books\n",
+                encoding="utf-8",
+            )
+            config = module.load_zlibrary_env(env_path)
+
+        self.assertEqual(config["download_dir"], "E:/zth/books")
+
+    def test_download_dir_defaults_empty(self):
+        module = load_module("env_config", REPO_ROOT / "env_config.py")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            env_path = Path(temp_dir) / ".env"
+            env_path.write_text("ZLIBRARY_EMAIL=a@b.c\n", encoding="utf-8")
+            config = module.load_zlibrary_env(env_path)
+        self.assertEqual(config["download_dir"], "")
 
     def test_missing_file_returns_defaults(self):
         module = load_module("env_config", REPO_ROOT / "env_config.py")
@@ -104,6 +128,7 @@ class EnvConfigTests(unittest.TestCase):
 
         self.assertEqual(config["email"], "")
         self.assertEqual(config["proxies"], [])
+        self.assertEqual(config["download_dir"], "")
 
 
 if __name__ == "__main__":

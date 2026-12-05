@@ -16,7 +16,9 @@ address is stored in this module, and nothing here writes to the filesystem.
 from __future__ import annotations
 
 import asyncio
-from urllib.parse import urlparse
+import re
+from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from zlibrary_async_const import (
     IMPERSONATE,
@@ -119,26 +121,7 @@ class CurlTransport:
         body = getattr(response, "text", "") or ""
         self.last_status = status
 
-        if status in WAF_RETRY_STATUSES and diamwall.is_challenge(body):
-            self.waf_solved += 1
-            try:
-                spec = diamwall.parse_challenge(body)
-                index, elapsed = diamwall.solve(spec)
-            except ZlibError:
-                raise ParseFailed(
-                    "DiamWall 503 挑战未能本地求解: %s" % url, http_status=status
-                )
-            token_name = spec["token_name"].rstrip("=")
-            time_name = spec["time_name"].rstrip("=")
-            self._absorb(
-                session,
-                {
-                    token_name: spec["challenge"] + str(index),
-                    time_name: "%.3f" % max(elapsed, 0.8),
-                },
-                host,
-            )
-            await asyncio.sleep(0.2)
+        if status in WAF_RETRY_STATUSES and await self._solve_challenge(session, host, response):
             response = await self._request(session, url, method, data, headers)
             status = getattr(response, "status_code", None)
             body = getattr(response, "text", "") or ""
@@ -157,6 +140,82 @@ class CurlTransport:
             await session.__aexit__(None, None, None)
         elif session is not None and hasattr(session, "close"):
             session.close()
+
+
+    async def _solve_challenge(self, session, host: str, response) -> bool:
+        """Solve an inline 503 proof of work and load the cookies into the session."""
+        body = getattr(response, "text", "") or ""
+        if not diamwall.is_challenge(body):
+            return False
+        self.waf_solved += 1
+        try:
+            spec = diamwall.parse_challenge(body)
+            index, elapsed = diamwall.solve(spec)
+        except ZlibError:
+            raise ParseFailed("DiamWall 503 挑战未能本地求解", http_status=503)
+        self._absorb(
+            session,
+            {
+                spec["token_name"].rstrip("="): spec["challenge"] + str(index),
+                spec["time_name"].rstrip("="): "%.3f" % max(elapsed, 0.8),
+            },
+            host,
+        )
+        await asyncio.sleep(0.2)
+        return True
+
+    async def fetch_binary(self, url: str, dest_path) -> dict:
+        """Download a file to ``dest_path``.
+
+        The body is buffered before anything is written, so a DiamWall challenge page
+        can never be persisted in place of the real file.
+        """
+        dest = Path(dest_path)
+        session = await self._ensure_session()
+        host = urlparse(url).netloc
+        response = None
+
+        for _ in range(2):
+            got = await self._request(session, url, "GET", None, None)
+            status = getattr(got, "status_code", None)
+            if status in WAF_RETRY_STATUSES and await self._solve_challenge(session, host, got):
+                continue
+            response = got
+            break
+
+        if response is None:
+            raise ParseFailed("DiamWall 挑战后仍无法下载: %s" % url, http_status=503)
+
+        status = getattr(response, "status_code", None)
+        self.last_status = status
+        content = getattr(response, "content", b"") or b""
+        if status != 200:
+            raise ParseFailed("下载失败 HTTP %s: %s" % (status, url), http_status=status)
+        if content[:20].lstrip().startswith(b"<"):
+            raise ParseFailed("下载入口返回的是页面而不是文件: %s" % url, http_status=status)
+
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(content)
+        headers = getattr(response, "headers", None) or {}
+        return {
+            "path": str(dest),
+            "bytes": len(content),
+            "content_type": headers.get("content-type", ""),
+            "suggested_filename": content_disposition_filename(headers),
+            "transport": self.name,
+        }
+
+
+def content_disposition_filename(headers) -> str:
+    """Pull a filename out of a Content-Disposition header, if the server sent one."""
+    raw = headers.get("content-disposition") or ""
+    if not raw:
+        return ""
+    star = re.search(r"filename\*=UTF-8''([^;]+)", raw, re.I)
+    if star:
+        return unquote(star.group(1).strip().strip('"'))
+    plain = re.search(r'filename="?([^";]+)"?', raw)
+    return plain.group(1).strip() if plain else ""
 
 
 class BrowserTransport:
@@ -249,6 +308,13 @@ class Transport:
         self.used_browser = True
         self.last_status = outcome.get("status")
         return outcome
+
+    async def fetch_binary(self, url: str, dest_path) -> dict:
+        """Stream a file to disk; only the curl channel carries raw bytes."""
+        result = await self.curl.fetch_binary(url, dest_path)
+        self.last_status = self.curl.last_status
+        self.waf_solved = self.curl.waf_solved
+        return result
 
     async def close(self):
         await self.curl.close()
