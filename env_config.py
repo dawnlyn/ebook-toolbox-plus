@@ -25,14 +25,16 @@ def _parse_env_line(line: str):
     return key, value
 
 
-def load_zlibrary_env(env_path: Path | None = None) -> dict[str, str]:
-    """Load Z-Library credentials from a project-local .env file."""
+def load_zlibrary_env(env_path: Path | None = None) -> dict[str, object]:
+    """Load Z-Library credentials, proxy list and domain from a project-local .env file."""
     env_path = env_path or ENV_FILE
-    config = {
+    config: dict[str, object] = {
         "email": "",
         "password": "",
         "remix_userid": "",
         "remix_userkey": "",
+        "proxies": [],
+        "domain": "",
     }
 
     if not env_path.exists():
@@ -52,5 +54,9 @@ def load_zlibrary_env(env_path: Path | None = None) -> dict[str, str]:
                 config["remix_userid"] = value
             elif key == "ZLIBRARY_REMIX_USERKEY":
                 config["remix_userkey"] = value
+            elif key == "ZLIBRARY_PROXIES":
+                config["proxies"] = [entry.strip() for entry in value.split(",") if entry.strip()]
+            elif key == "ZLIBRARY_DOMAIN":
+                config["domain"] = value.strip()
 
     return config

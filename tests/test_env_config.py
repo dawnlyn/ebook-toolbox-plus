@@ -59,5 +59,52 @@ class EnvConfigTests(unittest.TestCase):
         self.assertEqual(config["remix_userkey"], "token-value")
 
 
+    def test_proxies_and_domain_defaults(self):
+        module = load_module("env_config", REPO_ROOT / "env_config.py")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            env_path = Path(temp_dir) / ".env"
+            env_path.write_text("ZLIBRARY_EMAIL=a@b.c\n", encoding="utf-8")
+            config = module.load_zlibrary_env(env_path)
+
+        self.assertEqual(config["proxies"], [])
+        self.assertEqual(config["domain"], "")
+
+    def test_proxies_split_on_commas(self):
+        module = load_module("env_config", REPO_ROOT / "env_config.py")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            env_path = Path(temp_dir) / ".env"
+            env_path.write_text(
+                'ZLIBRARY_PROXIES="http://first.example:8080, socks5://second.example:1080 ,  "\n'
+                "ZLIBRARY_DOMAIN=z-lib.sk\n",
+                encoding="utf-8",
+            )
+            config = module.load_zlibrary_env(env_path)
+
+        self.assertEqual(
+            config["proxies"], ["http://first.example:8080", "socks5://second.example:1080"]
+        )
+        self.assertEqual(config["domain"], "z-lib.sk")
+
+    def test_unknown_keys_are_still_ignored(self):
+        module = load_module("env_config", REPO_ROOT / "env_config.py")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            env_path = Path(temp_dir) / ".env"
+            env_path.write_text("ZLIBRARY_SOMETHING_ELSE=x\nSOME_OTHER=1\n", encoding="utf-8")
+            config = module.load_zlibrary_env(env_path)
+
+        self.assertEqual(sorted(config), ["domain", "email", "password", "proxies", "remix_userid", "remix_userkey"])
+        self.assertEqual(config["proxies"], [])
+
+    def test_missing_file_returns_defaults(self):
+        module = load_module("env_config", REPO_ROOT / "env_config.py")
+        config = module.load_zlibrary_env(Path(tempfile.gettempdir()) / "definitely-absent.env")
+
+        self.assertEqual(config["email"], "")
+        self.assertEqual(config["proxies"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
