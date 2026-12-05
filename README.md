@@ -7,7 +7,7 @@
 1. 安装依赖：
 
    ```bash
-   pip install requests pyperclip selenium lxml docx2txt ebooklib send2trash pywin32
+   pip install curl_cffi beautifulsoup4 lxml fastapi uvicorn pyperclip selenium docx2txt ebooklib send2trash pywin32
    ```
 
 2. 复制项目根目录下的 `.env.example` 为 `.env`，填写 Z-Library 账号信息：
@@ -19,7 +19,15 @@
    # 或者直接使用 remix token
    ZLIBRARY_REMIX_USERID=
    ZLIBRARY_REMIX_USERKEY=
+
+   # 出口代理，逗号分隔，支持 http:// 与 socks5://；留空表示直连
+   ZLIBRARY_PROXIES=
+
+   # 可选 z-library.sk / z-lib.sk / 1lib.sk，默认 z-library.sk
+   ZLIBRARY_DOMAIN=z-library.sk
    ```
+
+   网络访问说明：站点在限流时会返回 HTTP 503 挑战页，客户端内置的求解器会在本地算完再重试；若返回 513/517（浏览器校验），则自动改由 DrissionPage 附着本机 Chrome 读取页面。所有 HTTP 访问都通过 `curl_cffi` 以 Chrome 的 TLS 指纹发出。
 
 3. **全新特性：Web 可视化控制台（推荐）**
 
@@ -30,6 +38,10 @@
    ```
    > 启动后将会自动弹出浏览器界面（地址为 `http://127.0.0.1:8000`）。
    > 该 UI 提供深色沉浸模式、方便的 Z-Library 账户配置面板、重要脚本的快捷启动卡片（例如本地电子书查阅、书单批量下载，均支持参数输入并带 ? 说明），以及实时的执行日志窗口展示。
+
+   **API 测试面板：** 位于账户设置与自动化工作流之间，可切换域名，提供四个能力的验证按钮——登录/凭据校验、关键词搜索、下载限额、书单搜索（另含书单取书）。结果以卡片呈现并可展开原始 JSON；下载入口只显示地址与复制按钮，面板本身不发起下载请求。状态条会显示本次实际使用的通道（curl 或浏览器）、HTTP 状态码与 503 求解次数。
+
+   后端对应的只读接口为 `POST /api/zlib/login`、`GET /api/zlib/search`、`GET /api/zlib/limits`、`GET /api/zlib/booklists`、`GET /api/zlib/booklists/books`，均接受可选的 `domain` 参数。
 
    **脚本卡片支持以下选项：**
    - **不更新索引**：勾选后跳过文件索引的刷新检查，直接使用已有 SQLite 索引，适用于索引已是最新的情况，可节省等待时间。
