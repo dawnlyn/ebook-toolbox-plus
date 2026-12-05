@@ -92,6 +92,36 @@ DETAIL_MIXED_CATEGORY_HTML = DETAIL_NO_CATEGORY_HTML.replace(
     '<span class="no-category-wrap">',
 )
 
+# 与站点真实书页同构：分类带链接、语言的值是 span、IPFS 是两个复制图标、
+# ISBN 行靠额外的 class 与标签区分 10/13，property_language_year 只是重复输出。
+DETAIL_FULL_HTML = """<html><body>
+<div class="row cardBooks">
+  <z-cover title="活着" id="555"><img class="image" src="https://covers.example/555.jpg"></z-cover>
+  <div class="col-sm-9"><a href="/authors/9/yu-hua">余华</a></div>
+  <div id="bookDescriptionBox">一个关于活着的故事。</div>
+  <div class="bookDetailsBox">
+    <div class="bookProperty property_categories"><div class="property_label">Categories:</div>
+      <div class="property_value"><a href="/category/273/Fiction-Literary-Fiction">Fiction - Literary Fiction</a></div></div>
+    <div class="bookProperty property_content_type"><div class="property_label">Content Type:</div><div class="property_value">Books</div></div>
+    <div class="bookProperty property_year"><div class="property_label">Year:</div><div class="property_value">2012</div></div>
+    <div class="bookProperty property_edition"><div class="property_label">Edition:</div><div class="property_value">3rd</div></div>
+    <div class="bookProperty property_publisher"><div class="property_label">Publisher:</div><div class="property_value">作家出版社</div></div>
+    <div class="bookProperty property_language"><div class="property_label">Language:</div><span class="property_value text-capitalize">Chinese</span></div>
+    <div class="bookProperty property_pages"><div class="property_label">Pages:</div><div class="property_value"><span title="Pages paperback">208</span></div></div>
+    <div class="bookProperty property_isbn 10"><div class="property_label">ISBN 10:</div><div class="property_value">750636543X</div></div>
+    <div class="bookProperty property_isbn 13"><div class="property_label">ISBN 13:</div><div class="property_value">9787506365437</div></div>
+    <div class="bookProperty property_series"><div class="property_label">Series:</div><div class="property_value">二十世纪中文小说经典</div></div>
+    <div class="bookProperty property_file"><div class="property_label">File:</div><div class="property_value">EPUB, 168 KB</div></div>
+    <div class="bookProperty property_ipfs_cid"><div class="property_label">IPFS:</div><div class="property_value">
+      <span class="z-copy-icon tooltip-init" data-copy="QmfV1rbJpFuz1mtjSj2c5LtfQJJr7vZQodALhpZAm5pg9D" title="Copy">CID</span> ,
+      <span class="z-copy-icon tooltip-init" data-copy="bafk2bzacedcvbw2w4lrzjygz4pjapbnu6al5jfamfzhcndtad7opxurw6kxiy" title="Copy">CID Blake2b</span>
+    </div></div>
+    <div class="bookProperty property_language_year">chinese, 2012</div>
+  </div>
+</div>
+<a class="btn btn-default dlButton addDownloadedBook" href="/dl/hhh">epub , 168 KB</a>
+</body></html>"""
+
 LIMITS_HTML = """<html><body><div class="dstats-info">
 <div class="d-count">20/999</div><div class="d-reset">2 hours 5 minutes</div>
 </div></body></html>"""
@@ -222,6 +252,27 @@ class ParseBookDetailTests(unittest.TestCase):
         self.assertEqual(parsed["categories_url"], "%s/category/273/Fiction-Literary-Fiction" % MIRROR)
         self.assertNotIn("Arts - Photography", parsed["categories"])
         self.assertNotIn("Science Fiction", parsed["categories"])
+
+    def test_detail_reads_every_property_row_of_the_page(self):
+        parsed = dom.parse_book_detail(DETAIL_FULL_HTML, MIRROR, "/book/555/x.html")
+
+        self.assertEqual(parsed["name"], "活着")
+        self.assertEqual(parsed["content_type"], "Books")
+        self.assertEqual(parsed["year"], "2012")
+        self.assertEqual(parsed["edition"], "3rd")
+        self.assertEqual(parsed["publisher"], "作家出版社")
+        self.assertEqual(parsed["language"], "Chinese")
+        self.assertEqual(parsed["pages"], "208")
+        self.assertEqual(parsed["series"], "二十世纪中文小说经典")
+        self.assertEqual(parsed["categories"], "Fiction - Literary Fiction")
+        self.assertEqual(parsed["ISBN 10"], "750636543X")
+        self.assertEqual(parsed["ISBN 13"], "9787506365437")
+        self.assertEqual(parsed["extension"], "epub")
+        self.assertEqual(parsed["size"], "168 KB")
+        self.assertEqual(parsed["ipfs_cid"], "QmfV1rbJpFuz1mtjSj2c5LtfQJJr7vZQodALhpZAm5pg9D")
+        self.assertEqual(parsed["ipfs_cid_blake2b"], "bafk2bzacedcvbw2w4lrzjygz4pjapbnu6al5jfamfzhcndtad7opxurw6kxiy")
+        self.assertNotIn("language_year", parsed)
+        self.assertNotIn("file", parsed)
 
     def test_unavailable_button_yields_placeholder(self):
         parsed = dom.parse_book_detail(DETAIL_UNAVAILABLE_HTML, MIRROR, "u")

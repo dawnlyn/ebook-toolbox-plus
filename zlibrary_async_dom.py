@@ -196,6 +196,63 @@ def book_categories(value, mirror: str) -> dict:
     return parsed
 
 
+def ipfs_identifiers(value) -> dict:
+    """Read the copy icons of an IPFS row: one plain CID and one Blake2b CID."""
+    parsed = {}
+    for icon in value.find_all("span", class_="z-copy-icon"):
+        cid = (icon.get("data-copy") or "").strip()
+        if not cid:
+            continue
+        key = "ipfs_cid_blake2b" if "blake2b" in icon.get_text(strip=True).lower() else "ipfs_cid"
+        parsed[key] = cid
+    return parsed
+
+
+def detail_properties(details, mirror: str) -> dict:
+    """Read every ``property_*`` row the details box exposes.
+
+    Rows are keyed by their own property name, so a page that carries extra
+    fields (content type, pages, series, IPFS) contributes them too. The ISBN
+    row repeats under several labels, so those keep the label as the key.
+    """
+    parsed = {}
+    for box in details.find_all("div", class_=True):
+        classes = box.get("class") or []
+        name = next((token[9:] for token in classes if token.startswith("property_")), "")
+        if name in ("", "label", "value", "language_year"):
+            continue
+
+        value = box.find(class_="property_value")
+        if value is None:
+            continue
+
+        if name == "categories":
+            parsed.update(book_categories(value, mirror))
+            continue
+        if name == "ipfs_cid":
+            parsed.update(ipfs_identifiers(value))
+            continue
+
+        text = value.get_text(" ", strip=True)
+        if not text:
+            continue
+
+        if name == "file":
+            extension, _, size = text.partition(",")
+            parsed["extension"] = extension.strip().lower()
+            parsed["size"] = size.strip()
+            continue
+
+        if name == "isbn":
+            label = box.find(class_="property_label")
+            key = label.get_text(strip=True).strip(":") if label is not None else "ISBN"
+        else:
+            key = name
+        parsed[key] = text
+
+    return parsed
+
+
 def parse_book_detail(html: str, mirror: str, url: str = "") -> dict:
     """Return the detail fields of one book page, including ``download_url``."""
     soup = _soup(html)
@@ -236,37 +293,7 @@ def parse_book_detail(html: str, mirror: str, url: str = "") -> dict:
 
     details = wrap.find("div", {"class": "bookDetailsBox"})
     if details is not None:
-        for prop in ("year", "edition", "publisher", "language"):
-            holder = details.find("div", {"class": "property_" + prop})
-            if holder is None:
-                continue
-            value = holder.find("div", {"class": "property_value"}) or holder
-            text = value.get_text(" ", strip=True)
-            if ":" in text:
-                text = text.split(":", 1)[1].strip()
-            if text:
-                parsed[prop] = text
-
-        for isbn in details.find_all("div", {"class": "property_isbn"}):
-            label = isbn.find("div", {"class": "property_label"})
-            value = isbn.find("div", {"class": "property_value"})
-            if label is not None and value is not None:
-                parsed[label.get_text(strip=True).strip(":")] = value.get_text(strip=True)
-
-        categories = details.find("div", {"class": "property_categories"})
-        if categories is not None:
-            value = categories.find("div", {"class": "property_value"})
-            if value is not None:
-                parsed.update(book_categories(value, mirror))
-
-        file_box = details.find("div", {"class": "property__file"})
-        if file_box is not None:
-            # Newlines between the label and the value are significant here.
-            chunks = file_box.get_text().strip().split(",")
-            if len(chunks) >= 2:
-                lines = chunks[0].split("\n")
-                parsed["extension"] = lines[1] if len(lines) > 1 else ""
-                parsed["size"] = chunks[1].strip()
+        parsed.update(detail_properties(details, mirror))
 
     rating = wrap.find("div", {"class": "book-rating"})
     if rating is not None:
