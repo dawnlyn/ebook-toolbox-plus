@@ -1,0 +1,310 @@
+"""Constants and exceptions for the asynchronous Z-Library client.
+
+Request semantics follow the unofficial Z-Library API surface. Licensed
+materials are not vendored here; this module is an independent implementation.
+"""
+
+from enum import Enum
+
+
+DEFAULT_DOMAIN = "z-library.sk"
+DOMAIN_CHOICES = ("z-library.sk", "z-lib.sk", "1lib.sk")
+
+LOGIN_PATH = "/rpc.php"
+EAPI_PROFILE_PATH = "/eapi/user/profile"
+SEARCH_PATH = "/s/{query}"
+FULLTEXT_PATH = "/fulltext/{query}"
+BOOK_PATH = "/book/{id}"
+BOOKLIST_SEARCH_PATH = "/booklists"
+BOOKLIST_PRIVATE_PATH = "/booklists/my"
+DOWNLOADS_PAGE_PATH = "/users/downloads"
+DOWNLOAD_HISTORY_PATH = "/users/dstats.php"
+BOOKLIST_BOOKS_PATH = "/papi/booklist/{list_id}/get-books"
+
+IMPERSONATE = "chrome124"
+TIMEOUT_TOTAL = 180.0
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+NO_DOWNLOADS_TEXT = "Downloads not found"
+NO_BOOKLISTS_TEXT = "On your request nothing has been found"
+
+MIN_COUNT = 1
+MAX_COUNT = 50
+
+
+class ZlibError(Exception):
+    """Base class for every failure raised by the client."""
+
+    code = "zlib_error"
+
+    def __init__(self, message: str = "", *, code: str = None, http_status: int = None):
+        super().__init__(message)
+        self.message = message
+        if code:
+            self.code = code
+        self.http_status = http_status
+
+    def to_dict(self) -> dict:
+        return {"code": self.code, "message": self.message, "http_status": self.http_status}
+
+
+class LoginFailed(ZlibError):
+    code = "login_failed"
+
+
+class NoProfileError(ZlibError):
+    code = "no_profile"
+
+
+class ParseFailed(ZlibError):
+    code = "parse_failed"
+
+
+class EmptyQueryError(ZlibError):
+    code = "empty_query"
+
+
+class NoIdError(ZlibError):
+    code = "no_id"
+
+
+class ZlibConfigError(ZlibError):
+    code = "config_error"
+
+
+class ZlibTimeout(ZlibError):
+    code = "timeout"
+
+
+def clamp_count(count: int) -> int:
+    if count < MIN_COUNT:
+        return MIN_COUNT
+    if count > MAX_COUNT:
+        return MAX_COUNT
+    return count
+
+
+def normalize_domain(domain: str) -> str:
+    """Return a bare host, rejecting anything outside DOMAIN_CHOICES."""
+    host = (domain or DEFAULT_DOMAIN).strip().lower()
+    for prefix in ("https://", "http://"):
+        if host.startswith(prefix):
+            host = host[len(prefix):]
+    host = host.rstrip("/")
+    if host not in DOMAIN_CHOICES:
+        raise ZlibConfigError(
+            "Unsupported domain: %s. Choose one of: %s" % (host, ", ".join(DOMAIN_CHOICES))
+        )
+    return host
+
+
+
+class Extension(Enum):
+    TXT = "TXT"
+    PDF = "PDF"
+    FB2 = "FB2"
+    EPUB = "EPUB"
+    LIT = "LIT"
+    MOBI = "MOBI"
+    RTF = "RTF"
+    DJV = "DJV"
+    DJVU = "DJVU"
+    AZW = "AZW"
+    AZW3 = "AZW3"
+
+class OrderOptions(Enum):
+    POPULAR = "popular"
+    NEWEST = "date_created"
+    RECENT = "date_updated"
+
+class Language(Enum):
+    ARABIC = "arabic"
+    ARMENIAN = "armenian"
+    AZERBAIJANI = "azerbaijani"
+    BENGALI = "bengali"
+    CHINESE = "chinese"
+    DUTCH = "dutch"
+    ENGLISH = "english"
+    FRENCH = "french"
+    GEORGIAN = "georgian"
+    GERMAN = "german"
+    GREEK = "greek"
+    HINDI = "hindi"
+    INDONESIAN = "indonesian"
+    ITALIAN = "italian"
+    JAPANESE = "japanese"
+    KOREAN = "korean"
+    MALAYSIAN = "malaysian"
+    PASHTO = "pashto"
+    POLISH = "polish"
+    PORTUGUESE = "portuguese"
+    RUSSIAN = "russian"
+    SERBIAN = "serbian"
+    SPANISH = "spanish"
+    TELUGU = "telugu"
+    THAI = "thai"
+    TURKISH = "turkish"
+    UKRAINIAN = "ukrainian"
+    URDU = "urdu"
+    VIETNAMESE = "vietnamese"
+    ABKHAZIAN = "abkhazian"
+    AFAR = "afar"
+    AFRIKAANS = "afrikaans"
+    AKAN = "akan"
+    YORUBA = "yoruba"
+    ZHUANG = "zhuang"
+    ZULU = "zulu"
+    ALBANIAN = "albanian"
+    AMHARIC = "amharic"
+    ARAGONESE = "aragonese"
+    ASSAMESE = "assamese"
+    AVARIC = "avaric"
+    AVESTAN = "avestan"
+    AYMARA = "aymara"
+    BAMBARA = "bambara"
+    BASHKIR = "bashkir"
+    BASQUE = "basque"
+    BELARUSIAN = "belarusian"
+    BERBER = "berber"
+    BISLAMA = "bislama"
+    BOSNIAN = "bosnian"
+    BRETON = "breton"
+    BULGARIAN = "bulgarian"
+    BURMESE = "burmese"
+    CATALAN = "catalan"
+    CENTRAL_KHMER = "central_khmer"
+    CHAMORRO = "chamorro"
+    CHECHEN = "chechen"
+    CHICHEWA = "chichewa"
+    CHURCH_SLAVIC = "church_slavic"
+    CHUVASH = "chuvash"
+    CORNISH = "cornish"
+    CORSICAN = "corsican"
+    CREE = "cree"
+    CRIMEAN = "crimean"
+    CROATIAN = "croatian"
+    CZECH = "czech"
+    DANISH = "danish"
+    DIVEHI = "divehi"
+    DZONGKHA = "dzongkha"
+    ESPERANTO = "esperanto"
+    ESTONIAN = "estonian"
+    EWE = "ewe"
+    FAROESE = "faroese"
+    FIJIAN = "fijian"
+    FINNISH = "finnish"
+    FULAH = "fulah"
+    GAELIC = "gaelic"
+    GALICIAN = "galician"
+    GANDA = "ganda"
+    GUARANI = "guarani"
+    GUJARATI = "gujarati"
+    HAITIAN = "haitian"
+    HAUSA = "hausa"
+    HEBREW = "hebrew"
+    HERERO = "herero"
+    HIRI_MOTU = "hiri_motu"
+    HUNGARIAN = "hungarian"
+    ICELANDIC = "icelandic"
+    IDO = "ido"
+    IGBO = "igbo"
+    INDIGENOUS = "indigenous"
+    INTERLINGUA = "interlingua"
+    INUKTITUT = "inuktitut"
+    INUPIAQ = "inupiaq"
+    IRISH = "irish"
+    JAVANESE = "javanese"
+    KALAALLISUT = "kalaallisut"
+    KANNADA = "kannada"
+    KANURI = "kanuri"
+    KASHMIRI = "kashmiri"
+    KAZAKH = "kazakh"
+    KIKUYU = "kikuyu"
+    KINYARWANDA = "kinyarwanda"
+    KIRGHIZ = "kirghiz"
+    KOMI = "komi"
+    KONGO = "kongo"
+    KUANYAMA = "kuanyama"
+    KURDISH = "kurdish"
+    LAO = "lao"
+    LATIN = "latin"
+    LATVIAN = "latvian"
+    LIMBURGAN = "limburgan"
+    LINGALA = "lingala"
+    LITHUANIAN = "lithuanian"
+    LUBA_KATANGA = "luba-katanga"
+    LUXEMBOURGISH = "luxembourgish"
+    MACEDONIAN = "macedonian"
+    MALAGASY = "malagasy"
+    MALAYALAM = "malayalam"
+    MALTESE = "maltese"
+    MANX = "manx"
+    MAORI = "maori"
+    MARATHI = "marathi"
+    MARSHALLESE = "marshallese"
+    MOLDAVIAN = "moldavian"
+    MONGOLIAN = "mongolian"
+    NAURU = "nauru"
+    NAVAJO = "navajo"
+    NDONGA = "ndonga"
+    NEPALI = "nepali"
+    NORTH_NDEBELE = "north_ndebele"
+    NORTHERN_SAMI = "northern_sami"
+    NORWEGIAN = "norwegian"
+    NORWEGIAN_BOKMAL = "norwegian_bokmal"
+    NORWEGIAN_NYNORSK = "norwegian_nynorsk"
+    OCCIDENTAL = "occidental"
+    OCCITAN = "occitan"
+    ODIA = "odia"
+    OJIBWA = "ojibwa"
+    OROMO = "oromo"
+    OSSETIAN = "ossetian"
+    PALI = "pali"
+    PERSIAN = "persian"
+    PUNJABI = "punjabi"
+    QUECHUA = "quechua"
+    ROMANIAN = "romanian"
+    ROMANSH = "romansh"
+    RUNDI = "rundi"
+    SAMOAN = "samoan"
+    SANGO = "sango"
+    SANSKRIT = "sanskrit"
+    SARDINIAN = "sardinian"
+    SHONA = "shona"
+    SICHUAN_YI = "sichuan_yi"
+    SINDHI = "sindhi"
+    SINHALA = "sinhala"
+    SLOVAK = "slovak"
+    SLOVENIAN = "slovenian"
+    SOMALI = "somali"
+    SOUTH_NDEBELE = "south_ndebele"
+    SOUTHERN_SOTHO = "southern_sotho"
+    SUNDANESE = "sundanese"
+    SWAHILI = "swahili"
+    SWATI = "swati"
+    SWEDISH = "swedish"
+    TAGALOG = "tagalog"
+    TAHITIAN = "tahitian"
+    TAJIK = "tajik"
+    TAMIL = "tamil"
+    TATAR = "tatar"
+    TIBETAN = "tibetan"
+    TIGRINYA = "tigrinya"
+    TONGA = "tonga"
+    TSONGA = "tsonga"
+    TSWANA = "tswana"
+    TURKMEN = "turkmen"
+    TWI = "twi"
+    UIGHUR = "uighur"
+    UZBEK = "uzbek"
+    VENDA = "venda"
+    VOLAPUK = "volapuk"
+    WALLOON = "walloon"
+    WELSH = "welsh"
+    WESTERN_FRISIAN = "western_frisian"
+    WOLOF = "wolof"
+    XHOSA = "xhosa"
+    YIDDISH = "yiddish"
