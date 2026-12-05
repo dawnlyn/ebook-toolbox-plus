@@ -201,8 +201,11 @@ class CurlTransport:
             await _close(response)
             raise ParseFailed("下载失败 HTTP %s: %s" % (status, url), http_status=status)
 
+        suggested = content_disposition_filename(headers)
         if not dest.suffix:
-            guess = extension_for_content_type(content_type)
+            # An azw3 arrives as application/octet-stream; only the suggested
+            # filename carries its extension, so it wins over the mime guess.
+            guess = suffix_of(suggested) or extension_for_content_type(content_type)
             if guess:
                 dest = dest.with_name(dest.name + guess)
 
@@ -280,6 +283,12 @@ def _content_length(headers) -> int:
         return int(headers_get(headers, "content-length") or 0)
     except ValueError:
         return 0
+
+
+def suffix_of(filename: str) -> str:
+    """Return a plausible file extension taken from a suggested filename."""
+    tail = Path(str(filename or "")).suffix
+    return tail if re.fullmatch(r"\.[A-Za-z0-9]{1,6}", tail or "") else ""
 
 
 def content_disposition_filename(headers) -> str:

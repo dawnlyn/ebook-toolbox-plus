@@ -31,6 +31,9 @@ _COLUMNS = (
     "finished_at",
 )
 
+# 数字列必须有数字默认值，否则未上报过进度的记录会存成空串
+_DEFAULTS = {"bytes_done": 0, "bytes_total": 0}
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS downloads (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -63,7 +66,7 @@ def _connect(db_path: Path) -> sqlite3.Connection:
 def insert_download(db_path: Path | str, **fields) -> int:
     """Add one queued record and return its id."""
     path = Path(db_path)
-    values = {key: fields.get(key, "") for key in _COLUMNS}
+    values = {key: fields.get(key, _DEFAULTS.get(key, "")) for key in _COLUMNS}
     columns = ", ".join(_COLUMNS)
     marks = ", ".join(":%s" % key for key in _COLUMNS)
     with closing(_connect(path)) as conn:

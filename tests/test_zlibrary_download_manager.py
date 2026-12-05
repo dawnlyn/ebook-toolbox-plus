@@ -82,6 +82,15 @@ class StoreTests(unittest.TestCase):
         store.update_download(self.db, record_id, status="done", evil_column="x")
         self.assertEqual(store.fetch_downloads(self.db)[0]["status"], "done")
 
+    def test_numeric_columns_default_to_zero(self):
+        store.insert_download(self.db, name="a", status="failed", error="未登录")
+
+        row = store.fetch_downloads(self.db)[0]
+
+        self.assertEqual(row["bytes_done"], 0)
+        self.assertEqual(row["bytes_total"], 0)
+        self.assertEqual(row["error"], "未登录")
+
     def test_fetch_is_newest_first(self):
         first = store.insert_download(self.db, name="first")
         second = store.insert_download(self.db, name="second")

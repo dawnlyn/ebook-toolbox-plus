@@ -319,6 +319,29 @@ class FetchBinaryTests(unittest.TestCase):
             self.assertFalse(target.exists())
         self.run_async(transport.close())
 
+    def test_octet_stream_uses_the_suggested_filename_extension(self):
+        binary = Streamed(
+            chunks=(b"AZW3BODY",),
+            headers={
+                "content-type": "application/octet-stream",
+                "content-disposition": 'attachment; filename*=UTF-8\'\'%E6%B4%BB%E7%9D%80.azw3',
+            },
+        )
+        transport = tr.CurlTransport(session_factory=lambda: stream_session(binary))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "活着"
+            outcome = self.run_async(transport.fetch_binary("https://z-library.sk/dl/x", target))
+            self.assertEqual(Path(outcome["path"]).name, "活着.azw3")
+            self.assertEqual(Path(outcome["path"]).read_bytes(), b"AZW3BODY")
+        self.run_async(transport.close())
+
+    def test_suffix_of_rejects_unlikely_extensions(self):
+        self.assertEqual(tr.suffix_of("book.pdf"), ".pdf")
+        self.assertEqual(tr.suffix_of("book.tar.gz"), ".gz")
+        self.assertEqual(tr.suffix_of("no extension"), "")
+        self.assertEqual(tr.suffix_of("evil.verylongsuffix"), "")
+        self.assertEqual(tr.suffix_of(""), "")
+
     def test_rfc5987_filename_is_percent_decoded(self):
         got = tr.content_disposition_filename(
             {"content-disposition": "attachment; filename*=UTF-8''%E5%B1%80%E5%A4%96%E4%BA%BA.pdf"}
