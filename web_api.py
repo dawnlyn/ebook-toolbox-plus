@@ -1,6 +1,7 @@
 import os
 import sys
 import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 from textwrap import dedent
 from fastapi import FastAPI, WebSocket, Request
@@ -9,8 +10,169 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from env_config import load_zlibrary_env, ENV_FILE
+from zlibrary_async import ZlibClient
+from zlibrary_async_const import (
+    DEFAULT_DOMAIN,
+    LoginFailed,
+    NoProfileError,
+    ParseFailed,
+    ZlibConfigError,
+    ZlibError,
+    ZlibTimeout,
+    normalize_domain,
+)
 
-app = FastAPI()
+ZLIB_TIMEOUT_SECONDS = 90.0
+ZLIB_ERROR_STATUS = {
+    "login_failed": 401,
+    "no_profile": 409,
+    "parse_failed": 502,
+    "config_error": 400,
+    "timeout": 504,
+}
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    yield
+    client = getattr(application.state, "zlib_client", None)
+    if client is not None:
+        await client.close()
+        application.state.zlib_client = None
+
+
+app = FastAPI(lifespan=lifespan)
+app.state.zlib_client = None
+app.state.zlib_fingerprint = None
+
+
+async def get_zlib_client(request: Request, domain: str | None = None) -> ZlibClient:
+    """Return a client matching the current .env, rebuilding it when they diverge."""
+    config = load_zlibrary_env()
+    host = normalize_domain(domain or config.get("domain") or DEFAULT_DOMAIN)
+    proxies = list(config.get("proxies") or [])
+    fingerprint = (host, config["email"], config["password"], tuple(proxies))
+
+    client = request.app.state.zlib_client
+    if client is not None and request.app.state.zlib_fingerprint != fingerprint:
+        await client.close()
+        client = None
+    if client is None:
+        client = ZlibClient(proxies=proxies or None, domain=host)
+        request.app.state.zlib_client = client
+        request.app.state.zlib_fingerprint = fingerprint
+    return client
+
+
+def zlib_failure(exc: BaseException) -> JSONResponse:
+    if isinstance(exc, ZlibError):
+        code = exc.code
+        message = exc.message or str(exc)
+    else:
+        code = "internal_error"
+        message = "%s: %s" % (type(exc).__name__, exc)
+    status = ZLIB_ERROR_STATUS.get(code, 500)
+    return JSONResponse(
+        status_code=status,
+        content={"ok": False, "error": {"code": code, "message": message, "http_status": status}},
+    )
+
+
+async def zlib_call(coro) -> object:
+    try:
+        return await asyncio.wait_for(coro, timeout=ZLIB_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError as exc:
+        return zlib_failure(ZlibTimeout("请求超时（%.0fs）" % ZLIB_TIMEOUT_SECONDS))
+    except (LoginFailed, NoProfileError, ParseFailed, ZlibConfigError, ZlibError) as exc:
+        return zlib_failure(exc)
+
+
+def _csv(value: str | None) -> list:
+    return [chunk.strip() for chunk in (value or "").split(",") if chunk.strip()]
+
+
+async def zlib_view(request: Request, domain: str | None, handler):
+    """Run one client call and fold its outcome into a stable JSON envelope."""
+    async def runner():
+        client = await get_zlib_client(request, domain)
+        payload = await handler(client)
+        payload.setdefault("domain", client.domain)
+        payload.update(client.diagnostics)
+        payload["ok"] = True
+        return payload
+
+    return await zlib_call(runner())
+
+
+@app.post("/api/zlib/login")
+async def zlib_login(request: Request, domain: str = None):
+    return await zlib_view(request, domain, lambda c: c.login_from_env())
+
+
+@app.get("/api/zlib/search")
+async def zlib_search(
+    request: Request,
+    q: str = "",
+    count: int = 10,
+    extensions: str = None,
+    langs: str = None,
+    year_from: int = None,
+    year_to: int = None,
+    exact: bool = False,
+    domain: str = None,
+):
+    async def handler(client: ZlibClient):
+        paginator = await client.search(
+            q=q,
+            exact=exact,
+            from_year=year_from,
+            to_year=year_to,
+            lang=_csv(langs),
+            extensions=_csv(extensions),
+            count=count,
+        )
+        return paginator.to_dict()
+
+    return await zlib_view(request, domain, handler)
+
+
+@app.get("/api/zlib/limits")
+async def zlib_limits(request: Request, domain: str = None):
+    async def handler(client: ZlibClient):
+        return {"limits": await client.get_limits()}
+
+    return await zlib_view(request, domain, handler)
+
+
+@app.get("/api/zlib/booklists")
+async def zlib_booklists(
+    request: Request,
+    q: str = "",
+    count: int = 10,
+    order: str = "",
+    scope: str = "public",
+    domain: str = None,
+):
+    async def handler(client: ZlibClient):
+        if scope == "private":
+            paginator = await client.search_private_booklists(q=q, count=count, order=order)
+        else:
+            paginator = await client.search_public_booklists(q=q, count=count, order=order)
+        return paginator.to_dict()
+
+    return await zlib_view(request, domain, handler)
+
+
+@app.get("/api/zlib/booklists/books")
+async def zlib_booklist_books(
+    request: Request, list_url: str = "", page: int = 1, domain: str = None
+):
+    async def handler(client: ZlibClient):
+        return await client.booklist_books(list_url, page=page)
+
+    return await zlib_view(request, domain, handler)
+
+
 
 app.add_middleware(
     CORSMiddleware,
