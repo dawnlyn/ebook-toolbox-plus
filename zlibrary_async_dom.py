@@ -145,6 +145,57 @@ def parse_booklist_detail(html: str, mirror: str) -> dict:
     return {"items": _extract_cards(cards, mirror), "total": _pages_total(soup)}
 
 
+PICKER_CLASSES = ("no-category-wrap", "categoriesFilter")
+
+
+def _in_category_picker(anchor) -> bool:
+    """True when the link is one of the picker options rather than a book category."""
+    for node in anchor.parents:
+        classes = node.get("class") if hasattr(node, "get") else None
+        if classes and any(name in classes for name in PICKER_CLASSES):
+            return True
+    return False
+
+
+def book_categories(value, mirror: str) -> dict:
+    """Return the categories of the book itself from a ``property_value`` box.
+
+    A page whose book has no category renders the site-wide "Add a category"
+    picker inside the very same box. Those option links are not the book's
+    categories, so they are skipped instead of read as one long list.
+    """
+    picker_present = (
+        value.find("span", {"class": "no-category-wrap"}) is not None
+        or value.find("li", {"class": "categoriesFilter"}) is not None
+    )
+
+    names = []
+    first_url = ""
+    for anchor in value.find_all("a", href=True):
+        href = anchor.get("href") or ""
+        if not href.startswith("/categor"):
+            continue
+        if _in_category_picker(anchor):
+            continue
+        label = anchor.get_text(strip=True)
+        if label:
+            names.append(label)
+        if not first_url:
+            first_url = "%s%s" % (mirror, href)
+
+    if not picker_present and not names:
+        label = value.get_text(strip=True)
+        if label:
+            names = [label]
+
+    parsed = {}
+    if names:
+        parsed["categories"] = " / ".join(names)
+    if first_url:
+        parsed["categories_url"] = first_url
+    return parsed
+
+
 def parse_book_detail(html: str, mirror: str, url: str = "") -> dict:
     """Return the detail fields of one book page, including ``download_url``."""
     soup = _soup(html)
@@ -206,10 +257,7 @@ def parse_book_detail(html: str, mirror: str, url: str = "") -> dict:
         if categories is not None:
             value = categories.find("div", {"class": "property_value"})
             if value is not None:
-                link = value.find("a")
-                parsed["categories"] = value.get_text(strip=True)
-                if link is not None:
-                    parsed["categories_url"] = "%s%s" % (mirror, link.get("href"))
+                parsed.update(book_categories(value, mirror))
 
         file_box = details.find("div", {"class": "property__file"})
         if file_box is not None:

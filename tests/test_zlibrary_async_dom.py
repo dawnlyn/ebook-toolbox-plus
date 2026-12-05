@@ -60,6 +60,38 @@ DETAIL_HTML = """<html><body>
 
 DETAIL_UNAVAILABLE_HTML = DETAIL_HTML.replace('>epub , 1.2 MB</a>', '>unavailable</a>')
 
+# 未分类的书页在同一个盒子里渲染整站“添加分类”选择器，选项链接不是本书的分类。
+DETAIL_NO_CATEGORY_HTML = """<html><body>
+<div class="row cardBooks">
+  <z-cover title="局外人" id="444"><img class="image" src="https://covers.example/444.jpg"></z-cover>
+  <div class="col-sm-9"><a href="/authors/1/albert-camus">Albert Camus</a></div>
+  <div class="bookDetailsBox">
+    <div class="property_categories"><div class="property_label">Categories:</div><div class="property_value">
+      <span class="no-category-wrap">
+        <li class="searchResultFilter categoriesFilter">
+          <button class="categoriesFilter__button" type="button">
+            <span class="categoriesFilter__buttonLabel" data-placeholder="Add a category"></span>
+          </button>
+          <ul class="categoriesFilter__list">
+            <li><a href="/category/43/Arts-Photography">Arts - Photography</a></li>
+            <li><a href="/category/265/Fiction-Classics">Fiction - Classics</a></li>
+            <li><a href="/category/575/Science-Fiction-High-Tech">Science Fiction</a></li>
+          </ul>
+        </li>
+      </span>
+    </div></div>
+  </div>
+</div>
+<a class="btn btn-default dlButton addDownloadedBook" href="/dl/zzz">epub , 900 KB</a>
+</body></html>"""
+
+DETAIL_MIXED_CATEGORY_HTML = DETAIL_NO_CATEGORY_HTML.replace(
+    '<span class="no-category-wrap">',
+    '<a href="/category/273/Fiction-Literary-Fiction">Fiction - Literary Fiction</a>'
+    '<a href="/category/265/Fiction-Classics">Fiction - Classics</a>'
+    '<span class="no-category-wrap">',
+)
+
 LIMITS_HTML = """<html><body><div class="dstats-info">
 <div class="d-count">20/999</div><div class="d-reset">2 hours 5 minutes</div>
 </div></body></html>"""
@@ -174,10 +206,26 @@ class ParseBookDetailTests(unittest.TestCase):
         self.assertEqual(parsed["authors"][1]["author_url"], "%s/authors/2/rogue" % MIRROR)
         self.assertEqual(len(parsed["authors"]), 2)
 
+    def test_uncategorised_book_keeps_the_picker_out_of_categories(self):
+        parsed = dom.parse_book_detail(DETAIL_NO_CATEGORY_HTML, MIRROR, "/book/444/x.html")
+
+        self.assertEqual(parsed["name"], "局外人")
+        self.assertEqual(parsed["download_url"], "%s/dl/zzz" % MIRROR)
+        self.assertNotIn("categories", parsed)
+        self.assertNotIn("categories_url", parsed)
+
+    def test_only_the_book_own_categories_are_read(self):
+        parsed = dom.parse_book_detail(DETAIL_MIXED_CATEGORY_HTML, MIRROR, "/book/444/x.html")
+
+        self.assertEqual(parsed["name"], "局外人")
+        self.assertEqual(parsed["categories"], "Fiction - Literary Fiction / Fiction - Classics")
+        self.assertEqual(parsed["categories_url"], "%s/category/273/Fiction-Literary-Fiction" % MIRROR)
+        self.assertNotIn("Arts - Photography", parsed["categories"])
+        self.assertNotIn("Science Fiction", parsed["categories"])
+
     def test_unavailable_button_yields_placeholder(self):
         parsed = dom.parse_book_detail(DETAIL_UNAVAILABLE_HTML, MIRROR, "u")
         self.assertEqual(parsed["download_url"], "Unavailable (use tor to download)")
-
     def test_missing_card_raises(self):
         with self.assertRaises(ParseFailed):
             dom.parse_book_detail(BROKEN_HTML, MIRROR, "u")
