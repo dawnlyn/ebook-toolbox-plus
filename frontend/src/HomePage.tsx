@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import CoverTile from './CoverTile';
-import { zlibRequest } from './api';
+import DownloadBar from './DownloadBar';
+import { useDownloadedTokens } from './useDownloadedTokens';
+import { useSelection } from './useSelection';
+import { bookKey, zlibRequest } from './api';
 import type { Book, ZlibDomain } from './api';
 
 interface HomePageProps {
@@ -40,6 +43,24 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
   const [busy, setBusy] = useState(false);
   const lastSeed = useRef(0);
   const loadedFor = useRef<string | null>(null);
+  const { selected, toggle, applyTo, invert, clear } = useSelection();
+  const { tokens, reload } = useDownloadedTokens(domain, logged);
+
+  const tiles = useMemo(
+    () =>
+      books.map((book, index) => {
+        const key = bookKey(book) || `${book.url ?? 'row'}-${index}`;
+        return {
+          book,
+          entry: {
+            key,
+            link: String(book.download_url ?? ''),
+            name: String(book.name ?? book.title ?? ''),
+          },
+        };
+      }),
+    [books]
+  );
 
   const describe = (payload: {
     ok: boolean;
@@ -62,6 +83,7 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
       if (describe(payload)) {
         setBooks(payload.items ?? []);
         setSource('recommended');
+        clear();
       }
     } finally {
       setBusy(false);
@@ -95,6 +117,7 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
         const found = payload.items ?? [];
         setBooks(found);
         setSource('search');
+        clear();
         if (!found.length) setStatus('没有匹配结果。');
       }
     } finally {
@@ -214,12 +237,26 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
           <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '0.6rem' }}>
             {source === 'recommended' ? '推荐内容' : '搜索结果'} · {books.length} 本
           </div>
+          <DownloadBar
+            domain={domain}
+            entries={tiles.map((tile) => tile.entry)}
+            selected={selected}
+            onToggleAll={applyTo}
+            onInvert={invert}
+            busy={busy}
+            onResult={(message) => {
+              setStatus(message);
+              if (message.startsWith('下载完成')) void reload();
+            }}
+          />
           <div className="book-wall">
-            {books.map((book, index) => (
+            {tiles.map(({ book, entry }) => (
               <CoverTile
-                key={`${book.url ?? book.id ?? 'row'}-${index}`}
+                key={entry.key}
                 book={book}
-                downloaded={Boolean(book.download_url)}
+                selected={selected.has(entry.key)}
+                onToggle={(next) => toggle(entry.key, next)}
+                downloaded={tokens.has(entry.key)}
                 onOpen={() => book.url && onOpenBook(String(book.url))}
                 onAuthor={onAuthor}
               />

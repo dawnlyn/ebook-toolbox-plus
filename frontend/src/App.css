@@ -620,7 +620,8 @@ button:disabled {
   padding: 0;
   border-radius: 5px;
   border: 1px solid var(--glass-border);
-  background: rgba(15, 23, 42, 0.82);
+  background: rgba(226, 232, 240, 0.9);
+  accent-color: var(--accent-color);
   cursor: pointer;
 }
 

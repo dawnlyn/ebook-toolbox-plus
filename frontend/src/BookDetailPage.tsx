@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import CoverTile from './CoverTile';
+import { useDownloadedTokens } from './useDownloadedTokens';
 import { authorNames, zlibRequest } from './api';
 import type { Book, ZlibDomain } from './api';
 
@@ -29,6 +30,7 @@ export default function BookDetailPage({ token, domain, logged, onAuthor }: Prop
   const [similar, setSimilar] = useState<Book[]>([]);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const { tokens } = useDownloadedTokens(domain, logged);
 
   useEffect(() => {
     if (!logged || !token) return undefined;
@@ -125,7 +127,7 @@ export default function BookDetailPage({ token, domain, logged, onAuthor }: Prop
       {book ? (
         <>
           <div className="detail-top">
-            <CoverTile book={book} size="lg" showMeta={false} downloaded={Boolean(book.download_url)} />
+            <CoverTile book={book} size="lg" showMeta={false} downloaded={tokens.has(token)} />
             <div className="detail-lines">
               <div className="detail-line">
                 <span className="k">标题</span>
