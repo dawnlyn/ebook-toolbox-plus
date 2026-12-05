@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ZLIB_DOMAINS, saveParam, storedParam, zlibRequest } from './api';
-import type { ZlibEnvelope } from './api';
+import { saveParam, storedParam, zlibRequest } from './api';
+import type { ZlibDomain, ZlibEnvelope } from './api';
+
+interface Props {
+  domain: ZlibDomain;
+}
 
 interface CardProps {
   title: string;
@@ -137,8 +141,7 @@ const DEFAULTS: Partial<Record<FieldKey, string>> = {
   dateFrom: '2026-01-01',
 };
 
-export default function ZlibApiTester() {
-  const [domain, setDomain] = useState(storedParam('domain', ZLIB_DOMAINS[0]));
+export default function ZlibApiTester({ domain }: Props) {
   const [fields, setFields] = useState<Record<string, string>>(() => {
     const initial: Record<string, string> = {};
     FIELD_KEYS.forEach((key) => {
@@ -287,16 +290,6 @@ export default function ZlibApiTester() {
       </p>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.7rem', marginBottom: '1rem' }}>
-        <label style={{ display: 'block' }}>
-          <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>域名</span>
-          <select value={domain} onChange={(e) => { setDomain(e.target.value); saveParam('domain', e.target.value); }} style={fieldStyle}>
-            {ZLIB_DOMAINS.map((choice) => (
-              <option key={choice} value={choice} style={{ background: '#0f172a' }}>
-                {choice}
-              </option>
-            ))}
-          </select>
-        </label>
         {FIELD_KEYS.map((key) => (
           <label key={key} style={{ display: 'block' }}>
             <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>{FIELD_LABELS[key]}</span>
