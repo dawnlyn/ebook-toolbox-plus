@@ -212,8 +212,10 @@ class ParseDownloadHistoryTests(unittest.TestCase):
         self.assertEqual(rows[0]["url"], "%s/book/aaa/x.html" % MIRROR)
         self.assertEqual(rows[0]["date"], "30.11.2026")
         self.assertEqual(rows[0]["time"], "14:24")
+        self.assertEqual(rows[0]["download_url"], "%s/dl/aaa" % MIRROR)
         self.assertEqual(rows[1]["date"], "01.12.2026")
         self.assertNotIn("time", rows[1])
+        self.assertEqual(rows[1]["url"], "%s/book/bbb/y.html" % MIRROR)
 
     def test_empty_notice_is_empty_list(self):
         self.assertEqual(dom.parse_download_history_page(HISTORY_EMPTY_HTML, MIRROR), [])

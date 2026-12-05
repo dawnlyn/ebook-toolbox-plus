@@ -204,6 +204,41 @@ class FetchBinaryTests(unittest.TestCase):
             self.assertEqual(outcome["suggested_filename"], "outer.pdf")
         self.run_async(transport.close())
 
+    def test_extension_is_added_from_content_type(self):
+        class PdfBinary:
+            status_code = 200
+            content = b"%PDF-1.7 body"
+            headers = {"content-type": "application/pdf"}
+
+        class PdfSession(FakeSession):
+            async def get(self, url, **kwargs):
+                return PdfBinary()
+
+        transport = tr.CurlTransport(session_factory=lambda: PdfSession([]))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "book"
+            outcome = self.run_async(transport.fetch_binary("https://z-library.sk/dl/x", target))
+            self.assertTrue(Path(outcome["path"]).exists())
+            self.assertEqual(Path(outcome["path"]).name, "book.pdf")
+        self.run_async(transport.close())
+
+    def test_unknown_content_type_keeps_the_given_name(self):
+        class Opaque:
+            status_code = 200
+            content = b"raw bytes"
+            headers = {"content-type": "application/octet-stream"}
+
+        class OpaqueSession(FakeSession):
+            async def get(self, url, **kwargs):
+                return Opaque()
+
+        transport = tr.CurlTransport(session_factory=lambda: OpaqueSession([]))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "book"
+            outcome = self.run_async(transport.fetch_binary("https://z-library.sk/dl/x", target))
+            self.assertEqual(Path(outcome["path"]).name, "book")
+        self.run_async(transport.close())
+
     def test_non_200_raises_without_writing(self):
         class Forbidden:
             status_code = 403

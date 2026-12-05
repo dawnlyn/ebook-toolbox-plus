@@ -222,14 +222,15 @@ class ZlibClient:
 
         name = filename_hint or unquote(url.rstrip("/").split("/")[-1]) or "book"
         target = directory / safe_filename(name)
-        if target.exists() and target.stat().st_size > 0:
-            return {"path": str(target), "bytes": target.stat().st_size, "reused": True,
+        existing = _match_existing(target)
+        if existing is not None:
+            return {"path": str(existing), "bytes": existing.stat().st_size, "reused": True,
                     "transport": None, "content_type": ""}
 
         transport = self.transport
         if not hasattr(transport, "fetch_binary"):
             raise ZlibConfigError("当前传输层不支持文件下载")
-        outcome = await transport.fetch_binary(url, target)
+        outcome = await transport.fetch_binary(url, target, timeout=max(self.timeout, 600.0))
         outcome["reused"] = False
         return outcome
 
@@ -410,6 +411,19 @@ def _json_object(body: str, what: str) -> dict:
     if not isinstance(document, dict):
         raise ParseFailed("%s is not a JSON object" % what)
     return document
+
+
+def _match_existing(target: Path) -> Path | None:
+    """Find an already downloaded file, tolerating an extension added during transfer."""
+    if target.exists() and target.stat().st_size > 0:
+        return target
+    parent = target.parent
+    if not parent.exists():
+        return None
+    for candidate in parent.glob(f"{target.name}.*"):
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate
+    return None
 
 
 def _booklist_page_url(mirror: str, reference: str, page: int) -> str:

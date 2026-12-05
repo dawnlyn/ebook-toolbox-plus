@@ -308,9 +308,15 @@ def parse_download_history_page(html: str, mirror: str) -> list:
             else:
                 item["date"] = cell.get_text(" ", strip=True)
 
-        anchor = row.find("a")
-        if anchor is not None:
-            item["url"] = "%s%s" % (mirror, anchor.get("href"))
+        title_anchor = row.find("div", {"class": "book-title"})
+        book_link = title_anchor.find("a") if title_anchor is not None else row.find("a")
+        if book_link is not None:
+            item["url"] = _abs(mirror, book_link.get("href") or "")
+
+        entry = row.find("a", href=lambda value: value and "/dl/" in value)
+        if entry is not None:
+            item["download_url"] = _abs(mirror, entry.get("href"))
+
         rows.append(item)
     return rows
 

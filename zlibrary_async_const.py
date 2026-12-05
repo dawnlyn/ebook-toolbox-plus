@@ -30,6 +30,26 @@ UA = (
 NO_DOWNLOADS_TEXT = "Downloads not found"
 NO_BOOKLISTS_TEXT = "On your request nothing has been found"
 
+MIME_EXTENSIONS = {
+    "application/epub+zip": ".epub",
+    "application/pdf": ".pdf",
+    "application/x-mobipocket-ebook": ".mobi",
+    "application/vnd.amazon.ebook": ".azw3",
+    "application/x-azw3": ".azw3",
+    "application/x-fb2": ".fb2",
+    "text/plain": ".txt",
+    "application/rtf": ".rtf",
+    "application/x-djvu": ".djvu",
+    "image/vnd.djvu": ".djvu",
+}
+
+
+def extension_for_content_type(content_type: str) -> str:
+    """Map a response mime type to a file extension; unknown types add nothing."""
+    primary = (content_type or "").split(";", 1)[0].strip().lower()
+    return MIME_EXTENSIONS.get(primary, "")
+
+
 MIN_COUNT = 1
 MAX_COUNT = 50
 

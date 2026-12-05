@@ -26,6 +26,7 @@ from zlibrary_async_const import (
 )
 
 ZLIB_TIMEOUT_SECONDS = 90.0
+ZLIB_DOWNLOAD_TIMEOUT_SECONDS = 900.0
 ZLIB_ERROR_STATUS = {
     "login_failed": 401,
     "waf_blocked": 502,
@@ -134,11 +135,11 @@ def zlib_failure(exc: BaseException) -> JSONResponse:
     )
 
 
-async def zlib_call(coro) -> object:
+async def zlib_call(coro, timeout: float = ZLIB_TIMEOUT_SECONDS) -> object:
     try:
-        return await asyncio.wait_for(coro, timeout=ZLIB_TIMEOUT_SECONDS)
+        return await asyncio.wait_for(coro, timeout=timeout)
     except asyncio.TimeoutError as exc:
-        return zlib_failure(ZlibTimeout("请求超时（%.0fs）" % ZLIB_TIMEOUT_SECONDS))
+        return zlib_failure(ZlibTimeout("请求超时（%.0fs）" % timeout))
     except (LoginFailed, NoProfileError, ParseFailed, ZlibConfigError, ZlibError) as exc:
         return zlib_failure(exc)
 
@@ -523,7 +524,7 @@ async def zlib_download(request: Request, payload: dict):
         }
 
     try:
-        return await zlib_call(call())
+        return await zlib_call(call(), timeout=ZLIB_DOWNLOAD_TIMEOUT_SECONDS)
     except Exception as exc:
         return zlib_failure(exc)
 
@@ -580,7 +581,8 @@ async def zlib_download_batch(request: Request, payload: dict):
         }
 
     try:
-        return await zlib_call(call())
+        budget = min(3600.0, max(ZLIB_DOWNLOAD_TIMEOUT_SECONDS, 120.0 * len(items)))
+        return await zlib_call(call(), timeout=budget)
     except Exception as exc:
         return zlib_failure(exc)
 

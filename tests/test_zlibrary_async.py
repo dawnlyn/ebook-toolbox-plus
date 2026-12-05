@@ -388,7 +388,7 @@ class BinaryDownloadTests(unittest.TestCase):
             self.urls.append(url)
             return {"status": 200, "html": "", "cookies": {}, "transport": "fake"}
 
-        async def fetch_binary(self, url, dest_path):
+        async def fetch_binary(self, url, dest_path, timeout=None):
             from pathlib import Path
 
             self.urls.append(("BIN", url))
@@ -442,6 +442,18 @@ class BinaryDownloadTests(unittest.TestCase):
             self.assertNotIn(":", written.name)
             # 净化后的文件名必须仍落在配置的下载目录里，不能穿越路径
             self.assertEqual(written.parent.resolve(), Path(temp_dir).resolve())
+
+    def test_existing_file_with_added_extension_is_reused(self):
+        transport = self.BinaryTransport()
+        client = self.loggedIn(transport)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            client.set_download_dir(temp_dir)
+            # 上一次传输补写了 .pdf 扩展名，本次应命中而不重复请求
+            Path(temp_dir, "keep.pdf").write_bytes(b"PK0304 earlier")
+            outcome = self.run_async(client.download_book("https://x/dl/keep", filename_hint="keep"))
+            self.assertTrue(outcome["reused"])
+            self.assertTrue(outcome["path"].replace(BS, "/").endswith("keep.pdf"))
+            self.assertEqual(transport.urls, [])
 
     def test_existing_file_is_reused_without_a_request(self):
         transport = self.BinaryTransport()
