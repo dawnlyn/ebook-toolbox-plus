@@ -456,7 +456,6 @@ class SearchPaginator(Paginator):
     def _apply(self, payload: str) -> None:
         parsed = parse_search_page(payload, self.mirror)
         self.storage[self.page] = parsed["items"]
-        self.result = parsed["items"]
         if parsed["total"]:
             self.total = parsed["total"]
 
@@ -465,7 +464,6 @@ class BooklistPaginator(Paginator):
     def _apply(self, payload: str) -> None:
         parsed = parse_booklist_page(payload, self.mirror)
         self.storage[self.page] = parsed["items"]
-        self.result = parsed["items"]
         if parsed["total"]:
             self.total = parsed["total"]
 
@@ -522,7 +520,6 @@ class BooklistItem(dict):
     def _apply(self, payload: str) -> None:
         parsed = parse_booklist_books_json(payload, self.mirror)
         self.storage[self.page] = parsed["items"]
-        self.result = parsed["items"]
         if parsed["total"]:
             self.total = parsed["total"]
 

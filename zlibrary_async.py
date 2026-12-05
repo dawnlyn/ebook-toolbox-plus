@@ -322,12 +322,14 @@ class ZlibClient:
         url = "%s?searchQuery=%s&order=%s&page=1" % (base, quote(q), quote(str(value)))
         paginator = BooklistPaginator(url, count, self.transport, self.mirror)
         await paginator.init()
+        await paginator.next()
         self._attach(paginator)
         return paginator
 
     async def _paginate(self, cls, url: str, count: int):
         paginator = cls(url, count, self.transport, self.mirror)
         await paginator.init()
+        await paginator.next()
         self._attach(paginator)
         return paginator
 

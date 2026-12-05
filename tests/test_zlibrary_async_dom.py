@@ -281,6 +281,7 @@ class PaginatorTests(unittest.TestCase):
     def run_async(self, coro):
         return asyncio.run(coro)
 
+
     def test_count_is_clamped(self):
         transport = RecordingTransport([SEARCH_HTML])
         self.assertEqual(dom.SearchPaginator("u", 0, transport, MIRROR).count, 1)
@@ -295,7 +296,8 @@ class PaginatorTests(unittest.TestCase):
         paginator = dom.SearchPaginator("%s/s/biology?" % MIRROR, 10, transport, MIRROR)
         self.run_async(paginator.init())
 
-        self.assertEqual(len(paginator.result), 3)
+        self.assertEqual(len(paginator.storage[1]), 3)
+        self.assertEqual(paginator.result, [])
         self.assertEqual(paginator.page, 1)
 
         batch = self.run_async(paginator.next())
@@ -318,7 +320,8 @@ class PaginatorTests(unittest.TestCase):
         first = dom.SearchPaginator("u1", 10, RecordingTransport([alice]), MIRROR)
         second = dom.SearchPaginator("u2", 10, RecordingTransport([bob]), MIRROR)
         async def both():
-            return await asyncio.gather(first.init(), second.init())
+            await asyncio.gather(first.init(), second.init())
+            return await asyncio.gather(first.next(), second.next())
 
         self.run_async(both())
 
@@ -333,6 +336,7 @@ class PaginatorTests(unittest.TestCase):
         transport = RecordingTransport([SEARCH_HTML, DETAIL_HTML])
         paginator = dom.SearchPaginator("u", 10, transport, MIRROR)
         self.run_async(paginator.init())
+        self.run_async(paginator.next())
         item = paginator.result[0]
         item.set_transport(transport)
 
@@ -362,7 +366,7 @@ class BooklistItemTests(unittest.TestCase):
         self.assertEqual(summary["name"], "译文经典")
         self.assertEqual(transport.urls,
                          ["%s/papi/booklist/abcdef/get-books/1" % MIRROR])
-        self.assertEqual(len(entry.result), 2)
+        self.assertEqual(len(self.run_async(entry.next())), 2)
         self.assertEqual(entry.total, 6)
 
     def test_to_dict_is_plain_data(self):
@@ -371,6 +375,7 @@ class BooklistItemTests(unittest.TestCase):
         entry["url"] = "%s/booklist/9001/abcdef/slug.html" % MIRROR
         entry["name"] = "译文经典"
         self.run_async(entry.fetch())
+        self.run_async(entry.next())
 
         blob = json.loads(json.dumps(entry.to_dict()))
         self.assertEqual(blob["name"], "译文经典")
