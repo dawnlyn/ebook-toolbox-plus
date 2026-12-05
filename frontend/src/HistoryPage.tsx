@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { zlibRequest } from './api';
 import type { Book, ZlibDomain } from './api';
 
@@ -34,8 +34,6 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [exhausted, setExhausted] = useState(false);
-  const [showLoader, setShowLoader] = useState(false);
-  const sentinel = useRef<HTMLDivElement | null>(null);
   const PAGE_SIZE = 50;
 
   const refresh = async () => {
@@ -165,16 +163,6 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
       }))
       .filter((entry) => entry.link);
 
-  useEffect(() => {
-    const node = sentinel.current;
-    if (!node) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) setShowLoader(true);
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-
   const percent = limits && limits.daily_allowed
     ? Math.min(100, Math.round(((limits.daily_amount ?? 0) / limits.daily_allowed) * 100))
     : 0;
@@ -283,8 +271,7 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
               </div>
             );
           })}
-          <div ref={sentinel} />
-          {!exhausted && showLoader ? (
+          {!exhausted ? (
             <div style={{ textAlign: 'center', padding: '1rem' }}>
               <button type="button" onClick={() => void loadMore()} disabled={busy}>
                 {busy ? '加载中…' : `加载下一页（第 ${page + 1} 页）`}
