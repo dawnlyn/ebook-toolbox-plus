@@ -25,23 +25,38 @@
 
    # 可选 z-library.sk / z-lib.sk / 1lib.sk，默认 z-library.sk
    ZLIBRARY_DOMAIN=z-library.sk
+
+   # 下载落盘目录，留空则写入 output/zlibrary
+   ZLIBRARY_DOWNLOAD_DIR=
    ```
 
    网络访问说明：站点在限流时会返回 HTTP 503 挑战页，客户端内置的求解器会在本地算完再重试；若返回 513/517（浏览器校验），则自动改由 DrissionPage 附着本机 Chrome 读取页面。所有 HTTP 访问都通过 `curl_cffi` 以 Chrome 的 TLS 指纹发出。
 
-3. **全新特性：Web 可视化控制台（推荐）**
+3. **Web 可视化控制台（推荐）**
 
-   现在您可以使用全新的全栈 Web 可视化工具箱管理您的电子书归档与操作。在根目录下运行：
+   界面是独立的 React + Vite 工程，产物 `frontend/dist` 由后端挂载；缺少产物时浏览器只会看到 `{"detail": "Not Found"}`。首次使用先构建：
+
+   ```bash
+   cd frontend && npm install && npm run build
+   ```
+
+   回到根目录启动：
 
    ```bash
    python web_server.py
    ```
    > 启动后将会自动弹出浏览器界面（地址为 `http://127.0.0.1:8000`）。
-   > 该 UI 提供深色沉浸模式、方便的 Z-Library 账户配置面板、重要脚本的快捷启动卡片（例如本地电子书查阅、书单批量下载，均支持参数输入并带 ? 说明），以及实时的执行日志窗口展示。
+   > 界面为左右双栏：左侧固定导航（首页、书单、下载历史、个人信息、设置、工具），右侧上方是固定账户栏（邮箱、密码带明文切换、站点下拉、两个暂未启用的 Remix 字段、登录/登出/保存），下方区域独立滚动。
 
-   **API 测试面板：** 位于账户设置与自动化工作流之间，可切换域名，提供四个能力的验证按钮——登录/凭据校验、关键词搜索、下载限额、书单搜索（另含书单取书）。结果以卡片呈现并可展开原始 JSON；下载入口只显示地址与复制按钮，面板本身不发起下载请求。状态条会显示本次实际使用的通道（curl 或浏览器）、HTTP 状态码与 503 求解次数。
+   - **首页**：搜索栏单独一行，下列全部筛选参数（普通/全文、返回条数、格式、语言、年份区间、精确匹配）。只有点击按钮才发请求；未搜索时展示推荐内容。
+   - **书单**：行式列表，每行是「标题 + 作者 + 数量 + 浏览量」再加前 9 张封面预览；点击标题进入书单详情，详情页的封面墙与首页一致。
+   - **下载历史**：配额进度条、标题筛选（仅本地已加载行）、服务端日期范围（起止必须成对填写）；滚动到底部点击按钮追加下一页，新加载的行默认不勾选。
+   - **书籍详情**：上半为大封面与逐行的标题/作者/下载/评分/简介，其余字段双列排布；下半为相关推荐。
+   - 封面墙上的每张封面带固定覆层，左上角为复选框，工具条支持全选/反选/下载选中（单次最多 50 本）；封面右下角的「已下载」按最近 3 页下载历史中的书目令牌判定。
+   - 下载由后端落盘，目录取 `.env` 的 `ZLIBRARY_DOWNLOAD_DIR`，未配置时写入 `output/zlibrary`。
+   - 原有的脚本卡片与 API 测试面板移到「工具」页。API 测试面板的域名跟随顶栏，结果以卡片呈现并可展开原始 JSON；状态条显示本次实际使用的通道（curl 或浏览器）、HTTP 状态码与 503 求解次数。
 
-   后端对应的只读接口为 `POST /api/zlib/login`、`GET /api/zlib/search`、`GET /api/zlib/limits`、`GET /api/zlib/booklists`、`GET /api/zlib/booklists/books`，均接受可选的 `domain` 参数。
+   后端接口为 `POST /api/zlib/login`、`POST /api/zlib/logout`、`GET /api/zlib/search`、`GET /api/zlib/fulltext`、`GET /api/zlib/limits`、`GET /api/zlib/recommended`、`GET /api/zlib/booklists`、`GET /api/zlib/booklists/books`、`GET /api/zlib/book`、`GET /api/zlib/history`、`POST /api/zlib/download`、`POST /api/zlib/download/batch`、`GET /api/zlib/download/directory`、`GET /api/zlib/eapi`、`GET /api/zlib/eapi/{endpoint}`，均接受可选的 `domain` 参数。
 
    **脚本卡片支持以下选项：**
    - **不更新索引**：勾选后跳过文件索引的刷新检查，直接使用已有 SQLite 索引，适用于索引已是最新的情况，可节省等待时间。
