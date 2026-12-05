@@ -11,17 +11,32 @@ interface Props {
   onAuthor: (name: string) => void;
 }
 
-const HIDDEN_FIELDS = new Set(['url', 'name', 'authors', 'description', 'rating', 'download_url', 'cover']);
+const HIDDEN_FIELDS = new Set([
+  'url',
+  'name',
+  'authors',
+  'description',
+  'rating',
+  'download_url',
+  'cover',
+  'categories_url',
+]);
 
 const LABELS: Record<string, string> = {
+  content_type: '内容类型',
   year: '年份',
   edition: '版本',
   publisher: '出版社',
   language: '语言',
+  pages: '页数',
+  series: '丛书',
   extension: '格式',
   size: '大小',
   categories: '分类',
   isbn: 'ISBN',
+  'ISBN, ASIN, ISSN': 'ISBN/ASIN/ISSN',
+  ipfs_cid: 'IPFS CID',
+  ipfs_cid_blake2b: 'IPFS CID (Blake2b)',
 };
 
 export default function BookDetailPage({ token, domain, logged, onAuthor }: Props) {
@@ -172,27 +187,27 @@ export default function BookDetailPage({ token, domain, logged, onAuthor }: Prop
                   {book.description ? String(book.description) : '该书籍页面没有提供简介。'}
                 </span>
               </div>
+
+              {extras.length ? (
+                <div className="detail-grid">
+                  {extras.map(([key, value]) => (
+                    <div className="detail-line" key={key}>
+                      <span className="k">{LABELS[key] ?? key}</span>
+                      <span className="v">
+                        {key === 'categories' && book.categories_url ? (
+                          <span style={{ wordBreak: 'break-word' }}>{String(value)}</span>
+                        ) : Array.isArray(value) ? (
+                          value.join(', ')
+                        ) : (
+                          <span style={{ wordBreak: 'break-word' }}>{String(value)}</span>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </div>
           </div>
-
-          {extras.length ? (
-            <div className="detail-grid">
-              {extras.map(([key, value]) => (
-                <div className="detail-line" key={key}>
-                  <span className="k">{LABELS[key] ?? key}</span>
-                  <span className="v">
-                    {key === 'categories' && book.categories_url ? (
-                      <span style={{ wordBreak: 'break-word' }}>{String(value)}</span>
-                    ) : Array.isArray(value) ? (
-                      value.join(', ')
-                    ) : (
-                      String(value)
-                    )}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : null}
 
           <div style={{ marginTop: '1.4rem' }}>
             <div className="page-head">
