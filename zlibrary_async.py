@@ -207,10 +207,11 @@ class ZlibClient:
         config = load_zlibrary_env(env_path)
         return await self.login(config["email"], config["password"])
 
-    async def download_book(self, link: str, dest_dir=None, filename_hint: str = "") -> dict:
+    async def download_book(self, link: str, dest_dir=None, filename_hint: str = "", on_progress=None) -> dict:
         """Stream one book file to disk through the challenge-aware transport.
 
         ``link`` accepts a full ``/dl/...`` url or a bare download token.
+        ``on_progress(done, total)`` is called per received chunk.
         """
         self._require_profile()
         if not link:
@@ -224,13 +225,18 @@ class ZlibClient:
         target = directory / safe_filename(name)
         existing = _match_existing(target)
         if existing is not None:
-            return {"path": str(existing), "bytes": existing.stat().st_size, "reused": True,
+            size = existing.stat().st_size
+            if on_progress:
+                on_progress(size, size)
+            return {"path": str(existing), "bytes": size, "total": size, "reused": True,
                     "transport": None, "content_type": ""}
 
         transport = self.transport
         if not hasattr(transport, "fetch_binary"):
             raise ZlibConfigError("当前传输层不支持文件下载")
-        outcome = await transport.fetch_binary(url, target, timeout=max(self.timeout, 600.0))
+        outcome = await transport.fetch_binary(
+            url, target, timeout=max(self.timeout, 600.0), on_progress=on_progress
+        )
         outcome["reused"] = False
         return outcome
 

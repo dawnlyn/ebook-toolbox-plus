@@ -388,16 +388,20 @@ class BinaryDownloadTests(unittest.TestCase):
             self.urls.append(url)
             return {"status": 200, "html": "", "cookies": {}, "transport": "fake"}
 
-        async def fetch_binary(self, url, dest_path, timeout=None):
+        async def fetch_binary(self, url, dest_path, timeout=None, on_progress=None):
             from pathlib import Path
 
             self.urls.append(("BIN", url))
             target = Path(dest_path)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(b"PK0304 book bytes")
+            if on_progress:
+                on_progress(7, 15)
+                on_progress(15, 15)
             return {
                 "path": str(target),
                 "bytes": 15,
+                "total": 15,
                 "reused": False,
                 "content_type": "application/epub+zip",
                 "suggested_filename": "",
@@ -453,6 +457,32 @@ class BinaryDownloadTests(unittest.TestCase):
             outcome = self.run_async(client.download_book("https://x/dl/keep", filename_hint="keep"))
             self.assertTrue(outcome["reused"])
             self.assertTrue(outcome["path"].replace(BS, "/").endswith("keep.pdf"))
+            self.assertEqual(transport.urls, [])
+
+    def test_progress_callback_is_forwarded(self):
+        transport = self.BinaryTransport()
+        client = self.loggedIn(transport)
+        seen = []
+        with tempfile.TemporaryDirectory() as temp_dir:
+            client.set_download_dir(temp_dir)
+            outcome = self.run_async(
+                client.download_book("https://x/dl/a", filename_hint="a.epub", on_progress=lambda done, total: seen.append((done, total)))
+            )
+            self.assertFalse(outcome["reused"])
+            self.assertEqual(seen, [(7, 15), (15, 15)])
+
+    def test_reused_file_reports_full_progress_without_a_request(self):
+        transport = self.BinaryTransport()
+        client = self.loggedIn(transport)
+        seen = []
+        with tempfile.TemporaryDirectory() as temp_dir:
+            client.set_download_dir(temp_dir)
+            Path(temp_dir, "keep.epub").write_bytes(b"PK0304 earlier")
+            outcome = self.run_async(
+                client.download_book("https://x/dl/keep", filename_hint="keep.epub", on_progress=lambda done, total: seen.append((done, total)))
+            )
+            self.assertTrue(outcome["reused"])
+            self.assertEqual(seen, [(14, 14)])
             self.assertEqual(transport.urls, [])
 
     def test_existing_file_is_reused_without_a_request(self):

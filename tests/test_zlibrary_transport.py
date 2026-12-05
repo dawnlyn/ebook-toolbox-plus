@@ -35,6 +35,54 @@ class FakeResponse:
         self.text = text
 
 
+class Streamed:
+    """A streamed download response: headers first, then the body in chunks."""
+
+    def __init__(self, status=200, chunks=(b"",), headers=None, text=""):
+        self.status_code = status
+        self.text = text
+        self.headers = dict(headers or {})
+        self._chunks = list(chunks)
+        self.closed = False
+
+    def aiter_content(self, chunk_size=0):
+        chunks = list(self._chunks)
+
+        async def gen():
+            for chunk in chunks:
+                yield chunk
+
+        return gen()
+
+    async def atext(self):
+        return self.text
+
+    async def aclose(self):
+        self.closed = True
+
+
+class BrokenStream(Streamed):
+    """A body that stops mid-transfer."""
+
+    def aiter_content(self, chunk_size=0):
+        chunks = list(self._chunks)
+
+        async def gen():
+            yield chunks[0]
+            raise OSError("connection reset")
+
+        return gen()
+
+
+def stream_session(response):
+    class _Session(FakeSession):
+        async def get(self, url, **kwargs):
+            self.calls.append(("GET", url, kwargs.get("stream")))
+            return response
+
+    return _Session([])
+
+
 class FakeSession:
     def __init__(self, script):
         self.script = list(script)
@@ -165,17 +213,75 @@ class FetchBinaryTests(unittest.TestCase):
         return asyncio.run(coro)
 
     def test_html_body_is_rejected_and_no_file_written(self):
-        class HtmlOnly:
-            status_code = 200
-            content = b"<!DOCTYPE html><html>challenge</html>"
-            headers = {}
+        page = Streamed(chunks=(b"<!DOCTYPE html><html>challenge</html>",), headers={"content-type": "text/html"})
+        transport = tr.CurlTransport(session_factory=lambda: stream_session(page))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "book.epub"
+            with self.assertRaises(ParseFailed):
+                self.run_async(transport.fetch_binary("https://z-library.sk/dl/x", target))
+            self.assertFalse(target.exists())
+            self.assertEqual(list(Path(temp_dir).iterdir()), [])
+        self.run_async(transport.close())
 
-        class HtmlSession(FakeSession):
-            async def get(self, url, **kwargs):
-                self.calls.append(("GET", url))
-                return HtmlOnly()
+    def test_binary_success_writes_file_and_reads_filename(self):
+        binary = Streamed(
+            chunks=(b"PK03", b"04payload"),
+            headers={"content-disposition": 'attachment; filename="outer.pdf"', "content-length": "13"},
+        )
+        transport = tr.CurlTransport(session_factory=lambda: stream_session(binary))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "out.bin"
+            outcome = self.run_async(transport.fetch_binary("https://z-library.sk/dl/x", target))
+            self.assertTrue(target.exists())
+            self.assertEqual(target.read_bytes(), b"PK0304payload")
+            self.assertEqual(outcome["bytes"], 13)
+            self.assertEqual(outcome["total"], 13)
+            self.assertEqual(outcome["suggested_filename"], "outer.pdf")
+            self.assertEqual(list(Path(temp_dir).iterdir()), [target])
+        self.assertTrue(binary.closed)
+        self.run_async(transport.close())
 
-        transport = tr.CurlTransport(session_factory=lambda: HtmlSession([]))
+    def test_stream_is_requested_and_progress_is_reported_per_chunk(self):
+        binary = Streamed(chunks=(b"aaaa", b"bbbb", b"cc"), headers={"content-length": "10"})
+        session = stream_session(binary)
+        transport = tr.CurlTransport(session_factory=lambda: session)
+        seen = []
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "book.epub"
+            outcome = self.run_async(
+                transport.fetch_binary("https://z-library.sk/dl/x", target, on_progress=lambda done, total: seen.append((done, total)))
+            )
+            self.assertEqual(outcome["bytes"], 10)
+        self.assertEqual(session.calls[0][2], True)
+        self.assertEqual(seen, [(4, 10), (8, 10), (10, 10)])
+        self.run_async(transport.close())
+
+    def test_missing_content_length_reports_zero_total(self):
+        binary = Streamed(chunks=(b"abcd",))
+        transport = tr.CurlTransport(session_factory=lambda: stream_session(binary))
+        seen = []
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "book.epub"
+            self.run_async(
+                transport.fetch_binary("https://z-library.sk/dl/x", target, on_progress=lambda done, total: seen.append((done, total)))
+            )
+        self.assertEqual(seen, [(4, 0)])
+        self.run_async(transport.close())
+
+    def test_mid_stream_failure_leaves_no_file_and_no_part(self):
+        broken = BrokenStream(chunks=(b"half", b"never"), headers={"content-length": "9"})
+        transport = tr.CurlTransport(session_factory=lambda: stream_session(broken))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "book.epub"
+            with self.assertRaises(OSError):
+                self.run_async(transport.fetch_binary("https://z-library.sk/dl/x", target))
+            self.assertFalse(target.exists())
+            self.assertEqual(list(Path(temp_dir).iterdir()), [])
+        self.run_async(transport.close())
+
+    def test_empty_body_raises_without_writing(self):
+        empty = Streamed(chunks=(), headers={"content-length": "0"})
+        transport = tr.CurlTransport(session_factory=lambda: stream_session(empty))
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir) / "book.epub"
             with self.assertRaises(ParseFailed):
@@ -183,38 +289,9 @@ class FetchBinaryTests(unittest.TestCase):
             self.assertFalse(target.exists())
         self.run_async(transport.close())
 
-    def test_binary_success_writes_file_and_reads_filename(self):
-        class OkBinary:
-            status_code = 200
-            content = b"PK0304payload"
-            headers = {"content-disposition": 'attachment; filename="outer.pdf"'}
-
-        class OkSession(FakeSession):
-            async def get(self, url, **kwargs):
-                self.calls.append(("GET", url))
-                return OkBinary()
-
-        transport = tr.CurlTransport(session_factory=lambda: OkSession([]))
-        with tempfile.TemporaryDirectory() as temp_dir:
-            target = Path(temp_dir) / "out.bin"
-            outcome = self.run_async(transport.fetch_binary("https://z-library.sk/dl/x", target))
-            self.assertTrue(target.exists())
-            self.assertEqual(target.read_bytes(), b"PK0304payload")
-            self.assertEqual(outcome["bytes"], 13)
-            self.assertEqual(outcome["suggested_filename"], "outer.pdf")
-        self.run_async(transport.close())
-
     def test_extension_is_added_from_content_type(self):
-        class PdfBinary:
-            status_code = 200
-            content = b"%PDF-1.7 body"
-            headers = {"content-type": "application/pdf"}
-
-        class PdfSession(FakeSession):
-            async def get(self, url, **kwargs):
-                return PdfBinary()
-
-        transport = tr.CurlTransport(session_factory=lambda: PdfSession([]))
+        binary = Streamed(chunks=(b"%PDF-1.7 body",), headers={"content-type": "application/pdf"})
+        transport = tr.CurlTransport(session_factory=lambda: stream_session(binary))
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir) / "book"
             outcome = self.run_async(transport.fetch_binary("https://z-library.sk/dl/x", target))
@@ -223,16 +300,8 @@ class FetchBinaryTests(unittest.TestCase):
         self.run_async(transport.close())
 
     def test_unknown_content_type_keeps_the_given_name(self):
-        class Opaque:
-            status_code = 200
-            content = b"raw bytes"
-            headers = {"content-type": "application/octet-stream"}
-
-        class OpaqueSession(FakeSession):
-            async def get(self, url, **kwargs):
-                return Opaque()
-
-        transport = tr.CurlTransport(session_factory=lambda: OpaqueSession([]))
+        binary = Streamed(chunks=(b"raw bytes",), headers={"content-type": "application/octet-stream"})
+        transport = tr.CurlTransport(session_factory=lambda: stream_session(binary))
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir) / "book"
             outcome = self.run_async(transport.fetch_binary("https://z-library.sk/dl/x", target))
@@ -240,16 +309,8 @@ class FetchBinaryTests(unittest.TestCase):
         self.run_async(transport.close())
 
     def test_non_200_raises_without_writing(self):
-        class Forbidden:
-            status_code = 403
-            content = b""
-            headers = {}
-
-        class BadSession(FakeSession):
-            async def get(self, url, **kwargs):
-                return Forbidden()
-
-        transport = tr.CurlTransport(session_factory=lambda: BadSession([]))
+        forbidden = Streamed(status=403, chunks=(b"nope",), text="forbidden")
+        transport = tr.CurlTransport(session_factory=lambda: stream_session(forbidden))
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir) / "x.bin"
             with self.assertRaises(ParseFailed) as ctx:

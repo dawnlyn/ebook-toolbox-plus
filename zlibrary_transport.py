@@ -33,6 +33,7 @@ import zlibrary_diamwall as diamwall
 
 WAF_RETRY_STATUSES = (503,)
 BROWSER_STATUSES = (513, 517)
+CHUNK_SIZE = 1 << 16
 
 
 def build_proxies(proxies) -> dict | None:
@@ -103,11 +104,12 @@ class CurlTransport:
             except TypeError:
                 store.set(name, value)
 
-    async def _request(self, session, url: str, method: str, data, headers, timeout=None):
+    async def _request(self, session, url: str, method: str, data, headers, timeout=None, stream=False):
         budget = timeout or self._timeout
+        kwargs = {"stream": True} if stream else {}
         if method.upper() == "POST":
-            return await session.post(url, data=data, headers=headers, timeout=budget)
-        return await session.get(url, headers=headers, timeout=budget)
+            return await session.post(url, data=data, headers=headers, timeout=budget, **kwargs)
+        return await session.get(url, headers=headers, timeout=budget, **kwargs)
 
     async def fetch(self, url: str, *, method: str = "GET", data=None, headers=None) -> dict:
         session = await self._ensure_session()
@@ -123,7 +125,7 @@ class CurlTransport:
         body = getattr(response, "text", "") or ""
         self.last_status = status
 
-        if status in WAF_RETRY_STATUSES and await self._solve_challenge(session, host, response):
+        if status in WAF_RETRY_STATUSES and await self._solve_challenge(session, host, body):
             response = await self._request(session, url, method, data, headers)
             status = getattr(response, "status_code", None)
             body = getattr(response, "text", "") or ""
@@ -144,9 +146,8 @@ class CurlTransport:
             session.close()
 
 
-    async def _solve_challenge(self, session, host: str, response) -> bool:
+    async def _solve_challenge(self, session, host: str, body: str) -> bool:
         """Solve an inline 503 proof of work and load the cookies into the session."""
-        body = getattr(response, "text", "") or ""
         if not diamwall.is_challenge(body):
             return False
         self.waf_solved += 1
@@ -166,11 +167,12 @@ class CurlTransport:
         await asyncio.sleep(0.2)
         return True
 
-    async def fetch_binary(self, url: str, dest_path, timeout: float | None = None) -> dict:
-        """Download a file to ``dest_path``.
+    async def fetch_binary(self, url: str, dest_path, timeout: float | None = None, on_progress=None) -> dict:
+        """Stream a file to ``dest_path``, calling ``on_progress(done, total)`` per chunk.
 
-        The body is buffered before anything is written, so a DiamWall challenge page
-        can never be persisted in place of the real file.
+        Nothing reaches the final path until the response is a real file: a DiamWall
+        challenge page is read, solved and discarded, and a half-written body is
+        dropped instead of left behind as a download.
         """
         dest = Path(dest_path)
         session = await self._ensure_session()
@@ -178,9 +180,11 @@ class CurlTransport:
         response = None
 
         for _ in range(2):
-            got = await self._request(session, url, "GET", None, None, timeout=timeout or self._timeout)
+            got = await self._request(
+                session, url, "GET", None, None, timeout=timeout or self._timeout, stream=True
+            )
             status = getattr(got, "status_code", None)
-            if status in WAF_RETRY_STATUSES and await self._solve_challenge(session, host, got):
+            if status in WAF_RETRY_STATUSES and await self._solve_challenge(session, host, await _read_text(got)):
                 continue
             response = got
             break
@@ -190,24 +194,50 @@ class CurlTransport:
 
         status = getattr(response, "status_code", None)
         self.last_status = status
-        content = getattr(response, "content", b"") or b""
-        if status != 200:
-            raise ParseFailed("下载失败 HTTP %s: %s" % (status, url), http_status=status)
-        if content[:20].lstrip().startswith(b"<"):
-            raise ParseFailed("下载入口返回的是页面而不是文件: %s" % url, http_status=status)
-
         headers = getattr(response, "headers", None) or {}
+        content_type = headers_get(headers, "content-type")
+
+        if status != 200:
+            await _close(response)
+            raise ParseFailed("下载失败 HTTP %s: %s" % (status, url), http_status=status)
+
         if not dest.suffix:
-            guess = extension_for_content_type(headers_get(headers, "content-type"))
+            guess = extension_for_content_type(content_type)
             if guess:
                 dest = dest.with_name(dest.name + guess)
 
+        total = _content_length(headers)
+        written = 0
+        temp = dest.with_name(dest.name + ".part")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(content)
+        try:
+            stream = response.aiter_content(chunk_size=CHUNK_SIZE)
+            first = await _first_chunk(stream, url, status)
+            if first.lstrip().startswith(b"<"):
+                raise ParseFailed("下载入口返回的是页面而不是文件: %s" % url, http_status=status)
+
+            with temp.open("wb") as handle:
+                handle.write(first)
+                written += len(first)
+                if on_progress:
+                    on_progress(written, total)
+                async for chunk in stream:
+                    handle.write(chunk)
+                    written += len(chunk)
+                    if on_progress:
+                        on_progress(written, total)
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
+        finally:
+            await _close(response)
+
+        temp.replace(dest)
         return {
             "path": str(dest),
-            "bytes": len(content),
-            "content_type": headers.get("content-type", ""),
+            "bytes": written,
+            "total": total,
+            "content_type": content_type,
             "suggested_filename": content_disposition_filename(headers),
             "transport": self.name,
         }
@@ -218,6 +248,38 @@ def headers_get(headers, name: str) -> str:
         return headers.get(name) or ""
     except Exception:
         return ""
+
+
+async def _read_text(response) -> str:
+    """Body of a streamed response, used for the small challenge and error pages."""
+    reader = getattr(response, "atext", None)
+    if reader is not None:
+        return await reader() or ""
+    return getattr(response, "text", "") or ""
+
+
+async def _close(response) -> None:
+    closer = getattr(response, "aclose", None)
+    if closer is not None:
+        await closer()
+        return
+    closer = getattr(response, "close", None)
+    if closer is not None:
+        closer()
+
+
+async def _first_chunk(stream, url: str, status):
+    try:
+        return await stream.__anext__()
+    except StopAsyncIteration as exc:
+        raise ParseFailed("下载入口没有返回内容: %s" % url, http_status=status) from exc
+
+
+def _content_length(headers) -> int:
+    try:
+        return int(headers_get(headers, "content-length") or 0)
+    except ValueError:
+        return 0
 
 
 def content_disposition_filename(headers) -> str:
@@ -323,9 +385,9 @@ class Transport:
         self.last_status = outcome.get("status")
         return outcome
 
-    async def fetch_binary(self, url: str, dest_path, timeout: float | None = None) -> dict:
+    async def fetch_binary(self, url: str, dest_path, timeout: float | None = None, on_progress=None) -> dict:
         """Write a file to disk; only the curl channel carries raw bytes."""
-        result = await self.curl.fetch_binary(url, dest_path, timeout=timeout)
+        result = await self.curl.fetch_binary(url, dest_path, timeout=timeout, on_progress=on_progress)
         self.last_status = self.curl.last_status
         self.waf_solved = self.curl.waf_solved
         return result
