@@ -335,19 +335,21 @@ class BooklistTests(unittest.TestCase):
         self.run_async(client.search_private_booklists(q="algo"))
         self.assertIn("/booklists/my?", transport.calls[0][1])
 
-    def test_booklist_books_resolves_id_from_url(self):
-        client, transport = self.loggedIn({"/papi/booklist/": fixtures.BOOKLIST_BOOKS_JSON})
+    def test_booklist_books_reads_the_detail_page(self):
+        client, transport = self.loggedIn({"/booklist/": fixtures.SEARCH_HTML})
         result = self.run_async(client.booklist_books(
             "https://z-library.sk/booklist/9001/abcdef/slug.html", page=2))
 
-        self.assertIn("/papi/booklist/abcdef/get-books/2", transport.calls[-1][1])
+        url = transport.calls[-1][1]
+        self.assertIn("/booklist/9001/abcdef/slug.html", url)
+        self.assertIn("page=2", url)
         self.assertEqual(result["page"], 2)
-        self.assertEqual(len(result["items"]), 2)
+        self.assertEqual(len(result["items"]), 3)
 
-    def test_booklist_books_accepts_bare_id(self):
-        client, transport = self.loggedIn({"/papi/booklist/": fixtures.BOOKLIST_BOOKS_JSON})
-        self.run_async(client.booklist_books("9001"))
-        self.assertIn("/papi/booklist/9001/get-books/1", transport.calls[-1][1])
+    def test_booklist_books_accepts_bare_reference(self):
+        client, transport = self.loggedIn({"/booklist/": fixtures.SEARCH_HTML})
+        self.run_async(client.booklist_books("9001/abcdef/slug.html"))
+        self.assertIn("/booklist/9001/abcdef/slug.html?page=1", transport.calls[-1][1])
 
     def test_booklist_books_requires_reference(self):
         client, _ = self.loggedIn({})
@@ -355,13 +357,12 @@ class BooklistTests(unittest.TestCase):
             self.run_async(client.booklist_books(""))
 
     def test_download_urls_are_reported_but_never_fetched(self):
-        payload = json.loads(fixtures.BOOKLIST_BOOKS_JSON)
-        payload["books"][0]["book"]["download"] = "/dl/secret999"
+        page = fixtures.SEARCH_HTML.replace('id="111"', 'id="111" download="/dl/secret999"')
         client, transport = self.loggedIn({
-            "/papi/booklist/": json.dumps(payload),
+            "/booklist/": page,
             "/dl/": "<html>should never be requested</html>",
         })
-        result = self.run_async(client.booklist_books("9001"))
+        result = self.run_async(client.booklist_books("9001/abcdef/slug.html"))
 
         self.assertEqual(result["items"][0]["download_url"], "https://z-library.sk/dl/secret999")
         self.assertEqual(
@@ -482,9 +483,9 @@ class HttpFailureTests(unittest.TestCase):
         return client, transport
 
     def test_dead_endpoint_is_reported_as_failure(self):
-        client, _ = self.loggedIn({"/papi/booklist/": (404, "<html>no route</html>")})
+        client, _ = self.loggedIn({"/booklist/": (404, "<html>no route</html>")})
         with self.assertRaises(ParseFailed) as ctx:
-            self.run_async(client.booklist_books("106232"))
+            self.run_async(client.booklist_books("106232/abcdef/x.html"))
         self.assertEqual(ctx.exception.http_status, 404)
 
     def test_blocked_search_page_is_reported_as_failure(self):

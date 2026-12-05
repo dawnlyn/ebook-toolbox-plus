@@ -35,6 +35,12 @@ def page_html(response: dict, url: str) -> str:
     return response.get("html") or ""
 
 
+def _abs(mirror: str, href: str) -> str:
+    if href.startswith("http"):
+        return href
+    return href if href.startswith(mirror) else "%s%s" % (mirror, href if href.startswith("/") else "/" + href)
+
+
 def _text(node) -> str:
     return node.get_text(strip=True) if node is not None else ""
 
@@ -68,9 +74,15 @@ def parse_search_page(html: str, mirror: str) -> dict:
     if soup.find("div", {"class": "notFound"}) is not None:
         return {"items": [], "total": _pages_total(soup)}
 
+    items = _extract_cards(box.find_all("div", {"class": "book-item"}), mirror)
+    return {"items": items, "total": _pages_total(soup)}
+
+
+def _extract_cards(holder_list, mirror: str) -> list:
+    """Read book cards out of the listing markup shared by search and booklist pages."""
     items = []
-    for holder in box.find_all("div", {"class": "book-item"}):
-        card = holder.find("z-bookcard")
+    for holder in holder_list:
+        card = holder if holder.name == "z-bookcard" else holder.find("z-bookcard")
         if card is None:
             continue
         cover = card.find("img")
@@ -116,8 +128,21 @@ def parse_search_page(html: str, mirror: str) -> dict:
             item["download_url"] = "%s%s" % (mirror, item["download_url"])
 
         items.append(item)
+    return items
 
-    return {"items": items, "total": _pages_total(soup)}
+
+def parse_booklist_detail(html: str, mirror: str) -> dict:
+    """Return ``{"items": [...], "total": int}`` for a booklist detail page."""
+    soup = _soup(html)
+    notice = soup.find("div", {"class": "notFound"})
+    if notice is not None:
+        return {"items": [], "total": _pages_total(soup)}
+
+    cards = soup.find_all("z-bookcard")
+    if not cards:
+        raise ParseFailed("Could not find the booklist books.")
+
+    return {"items": _extract_cards(cards, mirror), "total": _pages_total(soup)}
 
 
 def parse_book_detail(html: str, mirror: str, url: str = "") -> dict:
@@ -133,13 +158,13 @@ def parse_book_detail(html: str, mirror: str, url: str = "") -> dict:
 
     parsed = {"url": url}
 
-    column = wrap.find("div", {"class": "col-sm-9"})
+    column = wrap.find("div", {"class": "col-sm-9"}) or soup.find("i", {"class": "authors"})
     if column is not None:
         authors = []
         for anchor in column.find_all("a"):
             authors.append({
                 "author": anchor.get_text(strip=True),
-                "author_url": "%s%s" % (mirror, quote(anchor.get("href") or "")),
+                "author_url": _abs(mirror, anchor.get("href") or ""),
             })
         if authors:
             parsed["authors"] = authors
@@ -162,10 +187,14 @@ def parse_book_detail(html: str, mirror: str, url: str = "") -> dict:
     if details is not None:
         for prop in ("year", "edition", "publisher", "language"):
             holder = details.find("div", {"class": "property_" + prop})
-            if holder is not None:
-                value = holder.find("div", {"class": "property_value"})
-                if value is not None:
-                    parsed[prop] = value.get_text(strip=True)
+            if holder is None:
+                continue
+            value = holder.find("div", {"class": "property_value"}) or holder
+            text = value.get_text(" ", strip=True)
+            if ":" in text:
+                text = text.split(":", 1)[1].strip()
+            if text:
+                parsed[prop] = text
 
         for isbn in details.find_all("div", {"class": "property_isbn"}):
             label = isbn.find("div", {"class": "property_label"})
@@ -197,14 +226,32 @@ def parse_book_detail(html: str, mirror: str, url: str = "") -> dict:
             part for part in rating.get_text().replace("\n", "").split(" ") if part
         )
 
-    button = soup.find("a", {"class": "addDownloadedBook"})
+    button = _main_download_button(soup)
     if button is not None:
-        if "unavailable" in button.get_text(strip=True).lower():
+        label = button.get_text(" ", strip=True)
+        if "unavailable" in label.lower():
             parsed["download_url"] = "Unavailable (use tor to download)"
         else:
-            parsed["download_url"] = "%s%s" % (mirror, button.get("href"))
+            href = button.get("href") or ""
+            parsed["download_url"] = href if href.startswith("http") else "%s%s" % (mirror, href)
+
+        # The button reads like "pdf , 11.80 MB": the format and size live in its text.
+        chunks = [part.strip() for part in label.split(",") if part.strip()]
+        if chunks:
+            parsed["extension"] = chunks[0]
+        if len(chunks) > 1:
+            parsed["size"] = chunks[1]
 
     return parsed
+
+
+def _main_download_button(soup):
+    """The real download button, skipping the reader shortcut that shares its class."""
+    for anchor in soup.find_all("a", {"class": "dlButton"}):
+        if "reader-link" in (anchor.get("class") or []):
+            continue
+        return anchor
+    return soup.find("a", {"class": "addDownloadedBook"})
 
 
 def parse_limits_html(html: str, url: str = "") -> dict:
@@ -288,7 +335,7 @@ def parse_booklist_page(html: str, mirror: str) -> dict:
                 "Could not parse %d-th booklist at url" % index
             )
 
-        entry = BooklistItem(mirror=mirror)
+        entry = {}
         entry["name"] = name.strip()
         href = card.get("href")
         if href:
@@ -325,46 +372,6 @@ def parse_booklist_page(html: str, mirror: str) -> dict:
         items.append(entry)
 
     return {"items": items, "total": _pages_total(soup)}
-
-
-def parse_booklist_books_json(payload: str, mirror: str) -> dict:
-    """Return ``{"items": [...], "total": int}`` from the booklist books feed."""
-    import json
-
-    try:
-        document = json.loads(payload)
-    except ValueError as exc:
-        raise ParseFailed("Booklist books payload is not valid JSON") from exc
-
-    items = []
-    for record in document.get("books", []):
-        book = record.get("book", {}) if isinstance(record, dict) else {}
-        item = BookItem(mirror=mirror)
-        item["id"] = book.get("id")
-        item["isbn"] = book.get("identifier")
-        href = book.get("href")
-        if href:
-            item["url"] = "%s%s" % (mirror, href)
-        item["cover"] = book.get("cover")
-        item["name"] = book.get("title")
-        item["publisher"] = book.get("publisher")
-        author = book.get("author")
-        item["authors"] = [part.strip() for part in (author or "").split(",") if part.strip()]
-        item["year"] = book.get("year")
-        item["language"] = book.get("language")
-        item["extension"] = book.get("extension")
-        item["size"] = book.get("filesizeString")
-        item["rating"] = book.get("qualityScore")
-
-        download = book.get("download")
-        if download:
-            item["download_url"] = (
-                download if str(download).startswith("http") else "%s%s" % (mirror, download)
-            )
-        items.append(item)
-
-    pagination = document.get("pagination", {}) or {}
-    return {"items": items, "total": int(pagination.get("total_pages") or 0)}
 
 
 class BookItem(dict):
@@ -496,80 +503,3 @@ class DownloadsPaginator(Paginator):
     def _apply(self, payload: str) -> None:
         self.storage[self.page] = parse_download_history_page(payload, self.mirror)
         self.result = self.storage[self.page]
-
-
-class BooklistItem(dict):
-    """One booklist card; ``fetch()`` prepares its book feed, then page through it."""
-
-    def __init__(self, mirror: str, transport=None, count: int = 10):
-        super().__init__()
-        self.mirror = mirror
-        self._transport = transport
-        self.count = clamp_count(count)
-        self.storage: dict[int, list] = {1: []}
-        self.page = 1
-        self.total = 0
-        self.result: list = []
-        self._pos = 0
-        self._feed_url = ""
-        self.parsed = None
-
-    def set_transport(self, transport):
-        self._transport = transport
-
-    async def fetch(self) -> dict:
-        url = self.get("url") or ""
-        parts = url.rstrip("/").split("/")
-        if len(parts) < 2:
-            raise ParseFailed("Booklist url has no id: %s" % url)
-        list_id = parts[-2]
-        self._feed_url = "%s/papi/booklist/%s/get-books" % (self.mirror, list_id)
-        await self.init()
-        self.parsed = {"url": url, "name": self.get("name", "")}
-        return self.parsed
-
-    async def init(self):
-        self._apply(await self.fetch_page())
-        return self
-
-    async def fetch_page(self) -> str:
-        if self._transport is None:
-            raise ParseFailed("Instance of BooklistItem does not contain a request method.")
-        if not self._feed_url:
-            raise ParseFailed("Booklist feed url is not resolved yet; call fetch() first.")
-        feed = "%s/%d" % (self._feed_url, self.page)
-        return page_html(await self._transport.fetch(feed), feed)
-
-    def _apply(self, payload: str) -> None:
-        parsed = parse_booklist_books_json(payload, self.mirror)
-        self.storage[self.page] = parsed["items"]
-        if parsed["total"]:
-            self.total = parsed["total"]
-
-    async def next(self) -> list:
-        if self._pos >= len(self.storage.setdefault(self.page, [])):
-            await self.next_page()
-        page_items = self.storage.setdefault(self.page, [])
-        self.result = page_items[self._pos:self._pos + self.count]
-        self._pos += self.count
-        return self.result
-
-    async def next_page(self) -> None:
-        if self.page < self.total:
-            self.page += 1
-            self._pos = 0
-        else:
-            self._pos -= self.count
-            if self._pos < 0:
-                self._pos = 0
-        if not self.storage.get(self.page):
-            self._apply(await self.fetch_page())
-
-    def to_dict(self) -> dict:
-        return {
-            "name": self.get("name", ""),
-            "url": self.get("url", ""),
-            "page": self.page,
-            "total": self.total,
-            "items": [dict(item) for item in self.result],
-        }

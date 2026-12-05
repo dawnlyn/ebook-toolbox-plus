@@ -39,7 +39,7 @@ from zlibrary_async_dom import (
     DownloadsPaginator,
     SearchPaginator,
     parse_book_detail,
-    parse_booklist_books_json,
+    parse_booklist_detail,
     parse_limits_html,
 )
 from zlibrary_transport import Transport
@@ -367,10 +367,9 @@ class ZlibClient:
         if not list_ref:
             raise NoIdError("No booklist reference provided.")
 
-        list_id = _booklist_id(list_ref)
-        url = "%s/papi/booklist/%s/get-books/%d" % (self.mirror, list_id, max(1, int(page)))
+        url = _booklist_page_url(self.mirror, list_ref, page)
         response = await self.transport.fetch(url)
-        parsed = parse_booklist_books_json(page_html(response, url), self.mirror)
+        parsed = parse_booklist_detail(page_html(response, url), self.mirror)
         return {
             "items": [dict(item) for item in parsed["items"]],
             "total": parsed["total"],
@@ -413,12 +412,15 @@ def _json_object(body: str, what: str) -> dict:
     return document
 
 
-def _booklist_id(reference: str) -> str:
-    trimmed = reference.rstrip("/")
-    if "/" not in trimmed:
-        return trimmed
-    parts = trimmed.split("/")
-    return parts[-2] if parts[-1] else parts[-2]
+def _booklist_page_url(mirror: str, reference: str, page: int) -> str:
+    """Build a booklist page url from a full url or a bare ``id/hash`` pair."""
+    page = max(1, int(page))
+    reference = (reference or "").strip().split("?")[0]
+    if "://" in reference:
+        return "%s?page=%d" % (reference, page)
+    if reference.startswith("/"):
+        return "%s%s?page=%d" % (mirror, reference, page)
+    return "%s/booklist/%s?page=%d" % (mirror, reference.strip("/"), page)
 
 
 __all__ = ["ZlibClient"]

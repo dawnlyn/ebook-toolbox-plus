@@ -585,6 +585,67 @@ async def zlib_download_batch(request: Request, payload: dict):
         return zlib_failure(exc)
 
 
+def _book_token(href: str) -> str:
+    """Take the canonical 10-char book token out of any /book/<token>/ url."""
+    if "/book/" not in (href or ""):
+        return ""
+    tail = href.split("/book/")[-1].split("/")[0]
+    return tail if tail and "/" not in tail and ".." not in tail else ""
+
+
+def _usable_cover(cover: str | None) -> str:
+    """Drop placeholder and empty-path cover urls so the wall never renders a broken tile."""
+    value = (cover or "").strip()
+    if not value or "cover-not-exists" in value or "//" in value.split("covers")[-1][:16]:
+        return ""
+    if value.startswith("/"):
+        return "https://z-library.sk" + value
+    return value
+
+
+@app.get("/api/zlib/recommended")
+async def zlib_recommended(request: Request, limit: int = 24, domain: str = None):
+    """Books the account is recommended; the only working recommendation source."""
+    mirror_base = "https://%s" % normalize_domain(domain or load_zlibrary_env().get("domain") or "z-library.sk")
+
+    async def call():
+        client = await get_eapi_client(request, domain)
+        payload = await client.get_user_recommended()
+        books = payload.get("books") if isinstance(payload, dict) else None
+        items = []
+        for book in (books or [])[: max(1, min(limit, 100))]:
+            href = book.get("url") or ""
+            token = _book_token(href)
+            items.append({
+                "id": book.get("id"),
+                "hash": book.get("hash"),
+                "name": book.get("title"),
+                "authors": [a for a in [book.get("author")] if a],
+                "cover": _usable_cover(book.get("cover")),
+                "url": "%s/book/%s" % (mirror_base, token) if token else "",
+                "extension": book.get("extension") or "",
+                "size": book.get("filesizeString") or "",
+                "language": book.get("language") or "",
+                "download_url": "",
+            })
+        return {
+            "ok": True,
+            "items": items,
+            "total": len(books or []),
+            "domain": mirror_base.split("://", 1)[-1],
+            "source_domain": client.domain,
+            "transport": "eapi",
+            "last_status": client.last_status,
+        }
+
+    try:
+        return await asyncio.wait_for(call(), timeout=ZLIB_TIMEOUT_SECONDS)
+    except (WafBlocked, ZlibError) as exc:
+        return zlib_failure(exc)
+    except Exception as exc:
+        return zlib_failure(exc)
+
+
 @app.get("/api/zlib/download/directory")
 async def zlib_download_directory(request: Request):
     from env_config import load_zlibrary_env

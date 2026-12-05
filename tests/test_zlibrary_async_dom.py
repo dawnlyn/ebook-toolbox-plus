@@ -51,18 +51,14 @@ DETAIL_HTML = """<html><body>
     <div class="property_language"><div class="property_value">French</div></div>
     <div class="property_isbn"><div class="property_label">ISBN-13:</div><div class="property_value">978-1234567897</div></div>
     <div class="property_categories"><div class="property_value"><a href="/categories/fiction">Fiction</a></div></div>
-    <div class="property__file">Format
-.epub, 1.2 MB</div>
   </div>
   <div class="book-rating">4 . 2 / 5</div>
 </div>
-<a class="btn btn-default addDownloadedBook" href="/dl/abc123">Download</a>
+<a class="btn btn-primary dlButton reader-link" href="https://reader.z-library.sk/read/xyz">Read Online</a>
+<a class="btn btn-default dlButton addDownloadedBook" href="/dl/abc123">epub , 1.2 MB</a>
 </body></html>"""
 
-DETAIL_UNAVAILABLE_HTML = DETAIL_HTML.replace(
-    '<a class="btn btn-default addDownloadedBook" href="/dl/abc123">Download</a>',
-    '<a class="btn btn-default addDownloadedBook" href="/dl/abc123">unavailable</a>',
-)
+DETAIL_UNAVAILABLE_HTML = DETAIL_HTML.replace('>epub , 1.2 MB</a>', '>unavailable</a>')
 
 LIMITS_HTML = """<html><body><div class="dstats-info">
 <div class="d-count">20/999</div><div class="d-reset">2 hours 5 minutes</div>
@@ -96,18 +92,6 @@ BOOKLIST_NOTFOUND_HTML = ("<html><body><div class='cBox1'>"
 BOOKLIST_NO_CARDS_HTML = "<html><body><div class='other'></div></body></html>"
 BOOKLIST_NO_TOPIC_HTML = "<html><body><z-booklist href='/booklist/1/x/y.html'></z-booklist></body></html>"
 
-BOOKLIST_BOOKS_JSON = json.dumps({
-    "books": [
-        {"book": {"id": "111", "identifier": "9781234567897", "href": "/book/aaa/x.html",
-                  "cover": "https://covers.example/111.jpg", "title": "L'Étranger",
-                  "publisher": "Gallimard", "author": "Albert Camus, 某人", "year": "1942",
-                  "language": "french", "extension": "epub", "filesizeString": "1.2 MB",
-                  "qualityScore": "VP"}},
-        {"book": {"id": "222", "title": "La Peste", "author": "Albert Camus",
-                  "extension": "pdf", "filesizeString": "3 MB"}},
-    ],
-    "pagination": {"total_pages": 6, "page": 1},
-})
 
 
 class RecordingTransport:
@@ -164,6 +148,12 @@ class ParseSearchPageTests(unittest.TestCase):
 
 
 class ParseBookDetailTests(unittest.TestCase):
+    def test_reader_shortcut_is_not_treated_as_download(self):
+        parsed = dom.parse_book_detail(DETAIL_HTML, MIRROR, "/book/111/slug.html")
+
+        self.assertEqual(parsed["download_url"], "%s/dl/abc123" % MIRROR)
+        self.assertNotIn("reader.z-library.sk", parsed["download_url"])
+
     def test_detail_fields_and_download_url(self):
         parsed = dom.parse_book_detail(DETAIL_HTML, MIRROR, "/book/111/slug.html")
 
@@ -176,12 +166,13 @@ class ParseBookDetailTests(unittest.TestCase):
         self.assertEqual(parsed["ISBN-13"], "978-1234567897")
         self.assertEqual(parsed["categories"], "Fiction")
         self.assertEqual(parsed["categories_url"], "%s/categories/fiction" % MIRROR)
-        self.assertEqual(parsed["extension"], ".epub")
+        self.assertEqual(parsed["extension"], "epub")
         self.assertEqual(parsed["size"], "1.2 MB")
         self.assertEqual(parsed["rating"], "4.2/5")
         self.assertEqual(parsed["download_url"], "%s/dl/abc123" % MIRROR)
         self.assertEqual(parsed["authors"][0]["author"], "Albert Camus")
         self.assertEqual(parsed["authors"][1]["author_url"], "%s/authors/2/rogue" % MIRROR)
+        self.assertEqual(len(parsed["authors"]), 2)
 
     def test_unavailable_button_yields_placeholder(self):
         parsed = dom.parse_book_detail(DETAIL_UNAVAILABLE_HTML, MIRROR, "u")
@@ -262,24 +253,6 @@ class ParseBooklistTests(unittest.TestCase):
         with self.assertRaises(ParseFailed):
             dom.parse_booklist_page(BOOKLIST_NO_TOPIC_HTML, MIRROR)
 
-    def test_books_feed(self):
-        parsed = dom.parse_booklist_books_json(BOOKLIST_BOOKS_JSON, MIRROR)
-
-        self.assertEqual(parsed["total"], 6)
-        self.assertEqual(len(parsed["items"]), 2)
-        first = parsed["items"][0]
-        self.assertEqual(first["name"], "L'Étranger")
-        self.assertEqual(first["isbn"], "9781234567897")
-        self.assertEqual(first["authors"], ["Albert Camus", "某人"])
-        self.assertEqual(first["size"], "1.2 MB")
-        self.assertEqual(first["rating"], "VP")
-        self.assertEqual(first["url"], "%s/book/aaa/x.html" % MIRROR)
-
-    def test_invalid_json_raises(self):
-        with self.assertRaises(ParseFailed):
-            dom.parse_booklist_books_json("<html>not json</html>", MIRROR)
-
-
 class PaginatorTests(unittest.TestCase):
     def run_async(self, coro):
         return asyncio.run(coro)
@@ -353,42 +326,6 @@ class PaginatorTests(unittest.TestCase):
         item["url"] = "%s/book/1/x.html" % MIRROR
         with self.assertRaises(ParseFailed):
             self.run_async(item.fetch())
-
-
-class BooklistItemTests(unittest.TestCase):
-    def run_async(self, coro):
-        return asyncio.run(coro)
-
-    def test_fetch_resolves_feed_from_the_second_url_segment(self):
-        transport = RecordingTransport([BOOKLIST_BOOKS_JSON])
-        entry = dom.BooklistItem(MIRROR, transport=transport)
-        entry["url"] = "%s/booklist/9001/abcdef/slug.html" % MIRROR
-        entry["name"] = "译文经典"
-
-        summary = self.run_async(entry.fetch())
-        self.assertEqual(summary["name"], "译文经典")
-        self.assertEqual(transport.urls,
-                         ["%s/papi/booklist/abcdef/get-books/1" % MIRROR])
-        self.assertEqual(len(self.run_async(entry.next())), 2)
-        self.assertEqual(entry.total, 6)
-
-    def test_to_dict_is_plain_data(self):
-        transport = RecordingTransport([BOOKLIST_BOOKS_JSON])
-        entry = dom.BooklistItem(MIRROR, transport=transport)
-        entry["url"] = "%s/booklist/9001/abcdef/slug.html" % MIRROR
-        entry["name"] = "译文经典"
-        self.run_async(entry.fetch())
-        self.run_async(entry.next())
-
-        blob = json.loads(json.dumps(entry.to_dict()))
-        self.assertEqual(blob["name"], "译文经典")
-        self.assertEqual(len(blob["items"]), 2)
-
-    def test_fetch_without_transport_raises(self):
-        entry = dom.BooklistItem(MIRROR)
-        entry["url"] = "%s/booklist/1/a/b.html" % MIRROR
-        with self.assertRaises(ParseFailed):
-            self.run_async(entry.fetch())
 
 
 if __name__ == "__main__":

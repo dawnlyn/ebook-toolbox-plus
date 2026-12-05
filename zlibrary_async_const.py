@@ -19,7 +19,6 @@ BOOKLIST_SEARCH_PATH = "/booklists"
 BOOKLIST_PRIVATE_PATH = "/booklists/my"
 DOWNLOADS_PAGE_PATH = "/users/downloads"
 DOWNLOAD_HISTORY_PATH = "/users/downloads"
-BOOKLIST_BOOKS_PATH = "/papi/booklist/{list_id}/get-books"
 
 IMPERSONATE = "chrome124"
 TIMEOUT_TOTAL = 180.0
