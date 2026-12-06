@@ -1,0 +1,32 @@
+schema_version: 1
+module_path: misc_utilities
+title: 电子书辅助工具集（misc_utilities）
+scope:
+    - clean_booknames.py
+    - doc2md.py
+    - env_config.py
+    - library_index.py
+    - fix_quota.py
+    - pull_md_images_to_local.py
+    - rename_epub_with_catalog.py
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 10773769-62f3-48ec-9de5-365e3ad28691
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 25b2229c-faad-42f1-8eca-0751de6efde0
+        title: 电子书辅助工具集（misc_utilities）
+    coding_conventions:
+        id: 86536b1a-0be7-4356-971f-5060fd899569
+        title: 电子书辅助工具集（misc_utilities）
+    overview:
+        id: 0d0ebd46-534a-4f5a-af47-cffb6df35db7
+        title: 电子书辅助工具集（misc_utilities）
+    tech_stack:
+        id: 21323780-1346-42b0-8805-db5be0445008
+        title: 电子书辅助工具集（misc_utilities）
+    unique_setup_and_commands:
+        id: 7d98d588-1e55-4900-b183-0d77c18b5dc3
+        title: 电子书辅助工具集（misc_utilities）

@@ -1,0 +1,52 @@
+schema_version: 1
+module_path: root
+title: ebook-toolbox-plus 电子书处理工具箱（根模块）
+scope:
+    - README.md
+    - .gitignore
+    - Zlibrary_API_README.md
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: b0fb56c5-f2f5-4bc2-8b46-8be421379ed2
+kk_cards:
+    architecture_design:
+        id: 75101136-fdc0-4617-873e-bc165e2abdfa
+        title: ebook-toolbox-plus 电子书处理工具箱（根模块）
+    coding_conventions:
+        id: 3d15d649-82b3-4ac6-b202-d7925cbd8100
+        title: ebook-toolbox-plus 电子书处理工具箱（根模块）
+    overview:
+        id: 7aca0f02-8974-400b-8379-95f9c52e278e
+        title: ebook-toolbox-plus 电子书处理工具箱（根模块）
+    tech_stack:
+        id: 43dbd16f-a6b0-4243-ad32-ccd5370ba90d
+        title: ebook-toolbox-plus 电子书处理工具箱（根模块）
+    unique_setup_and_commands:
+        id: b1415b1e-fd69-4828-8041-2104c0e8f35f
+        title: ebook-toolbox-plus 电子书处理工具箱（根模块）
+    build_system:
+        id: 90c9794d-ca14-40a8-a4ae-fd3e086e9c44
+        title: 构建系统：无顶层编排，Python 直运 + Vite/TS 前端产物消费与下载列表/设置页新增组件
+    configuration_system:
+        id: 2f2fa80e-77a3-42b4-a13d-bb0c0982cecd
+        title: Z-Library 凭据与下载队列配置：项目根 .env、并发数与前后端下载列表/设置页
+    dependency_management:
+        id: 430984ce-0b63-41de-af08-369aa877ad17
+        title: 依赖管理：Python 无清单 + npm 双锁、前端新增下载列表/设置页与状态钩子
+    error_handling:
+        id: 6579a126-bee7-4504-876a-95fed60578a4
+        title: 错误处理：ZlibError 异常族、下载入队与 DownloadManager 状态持久化（含前端 ZlibEnvelope）
+    frontend_style:
+        id: 477154f7-27d1-46eb-994a-d62fe3bb70c2
+        title: 前端样式：原生 CSS + CSS 变量主题的暗色玻璃拟态工作台界面
+    logging_system:
+        id: e6320b68-a3fd-4a03-98af-761d14c97d9e
+        title: Z-Library 下载器日志系统（logging.getLogger('zlibrary_downloader')）
+kk_repo_cards:
+    - build_system
+    - configuration_system
+    - dependency_management
+    - error_handling
+    - frontend_style
+    - logging_system

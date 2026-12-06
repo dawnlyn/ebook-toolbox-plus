@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: tests
+title: 单元测试套件（tests）
+scope:
+    - tests/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: fc23aa6a-ed8f-4264-89ff-e637d725e508
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: dcfda474-b7d0-4d6a-9e69-684c233e34fc
+        title: 单元测试套件（tests）
+    coding_conventions:
+        id: 7fdb5f9f-7a2c-4bea-a00a-9e2b2b57aea7
+        title: 单元测试套件（tests）
+    overview:
+        id: 4e2b26ca-0b74-4130-b71f-d2552db685b2
+        title: 单元测试套件（tests）
+    tech_stack:
+        id: febb2a4b-56a8-413e-acb1-4058ee3ccc12
+        title: 单元测试套件（tests）

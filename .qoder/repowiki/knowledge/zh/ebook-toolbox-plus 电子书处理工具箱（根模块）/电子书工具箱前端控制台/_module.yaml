@@ -1,0 +1,30 @@
+schema_version: 1
+module_path: frontend
+title: 电子书工具箱前端控制台
+scope:
+    - frontend/
+source_files: []
+depends_on: []
+related_to:
+    - path: zlibrary_workflows
+      reason: 前端控制台编排 Z-Library 账户配置与电子书批量下载，直接调用 zlibrary_workflows 的 CLI 入口脚本驱动后端处理流程。
+    - path: tests
+      reason: tests 套件覆盖 React/Vite 前端入口点与 CLI 工具，验证前端控制台与后端脚本编排的正确性。
+kk_module_id: 05a8dbcb-6225-4426-9789-2680afbec04b
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 9101b184-cdf4-4470-9f59-97e001202aef
+        title: 电子书工具箱前端控制台
+    coding_conventions:
+        id: 02f2d907-f583-4eb8-af6d-ada746d214db
+        title: 电子书工具箱前端控制台
+    overview:
+        id: 338a5b62-63b3-4f86-a2df-8d3dc7c5c40e
+        title: 电子书工具箱前端控制台
+    tech_stack:
+        id: 5cd56bf9-8c03-463d-beca-ca4aab97bf2e
+        title: 电子书工具箱前端控制台
+    unique_setup_and_commands:
+        id: 6b2bfb43-49c7-4280-b48a-95ea8edf2064
+        title: 电子书工具箱前端控制台

@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: duplicate_finder_workflow
+title: 重复文件查找与清理工作流
+scope:
+    - duplicate_finder_workflow.py
+    - find_duplicated_files.py
+    - remove_duplicates_on_report.py
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 80fcafde-7f24-4559-bcfe-b311fb79c1e1
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: f7c9a981-ae95-4b18-bfc8-00a0cedd07af
+        title: 重复文件查找与清理工作流
+    coding_conventions:
+        id: f0372c9c-741b-45aa-b62b-4341c582066c
+        title: 重复文件查找与清理工作流
+    overview:
+        id: f10cc6bd-4a0d-489b-834c-6dda20b4a575
+        title: 重复文件查找与清理工作流
+    tech_stack:
+        id: 41897954-c196-4ebb-ae97-8845fde884d7
+        title: 重复文件查找与清理工作流
+    unique_setup_and_commands:
+        id: 4559d6d7-e63f-43eb-aac4-9513725fcdae
+        title: 重复文件查找与清理工作流

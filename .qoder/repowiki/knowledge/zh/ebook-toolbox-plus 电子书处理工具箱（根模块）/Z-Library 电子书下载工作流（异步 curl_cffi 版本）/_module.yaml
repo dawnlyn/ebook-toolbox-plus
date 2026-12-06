@@ -1,0 +1,32 @@
+schema_version: 1
+module_path: zlibrary_workflows
+title: Z-Library 电子书下载工作流（异步 curl_cffi 版本）
+scope:
+    - Zlibrary.py
+    - zlibrary_runtime.py
+    - zlibrary_booklist_workflow.py
+    - collect_ebooks_with_booklists.py
+    - download_ebooks_from_zlibrary.py
+    - download_from_zlibrary_booklist.py
+source_files: []
+depends_on: []
+related_to:
+    - path: tests
+      reason: unittest 套件覆盖 zlibrary 运行时、eAPI 客户端及本地书单端到端工作流，是 zlibrary_workflows 的直接测试来源。
+kk_module_id: f4639a86-f346-4086-b43e-c5605ba1d300
+kk_cards:
+    architecture_design:
+        id: a2491baa-ff78-4650-804f-d295d023089c
+        title: Z-Library 电子书下载工作流（异步 curl_cffi 版本）
+    coding_conventions:
+        id: 1e3b4f66-8862-4c61-9663-8bc42818ccd7
+        title: Z-Library 电子书下载工作流（异步 curl_cffi 版本）
+    overview:
+        id: 9ce705e6-7792-4281-9440-848e01a48a8e
+        title: Z-Library 电子书下载工作流（异步 curl_cffi 版本）
+    tech_stack:
+        id: af28ac05-cc4e-4fac-91aa-1ba96af28cb2
+        title: Z-Library 电子书下载工作流（异步 curl_cffi 版本）
+    unique_setup_and_commands:
+        id: e5aaf0cc-baee-4bdd-843b-f8586b2d388b
+        title: Z-Library 电子书下载工作流（异步 curl_cffi 版本）

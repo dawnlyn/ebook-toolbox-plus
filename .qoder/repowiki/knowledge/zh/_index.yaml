@@ -1,0 +1,87 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: zh-CN
+commit: db921f8fe3f53d90b645a2fb5f926b2d5819cf39
+branch: qoder
+exported_at: "2026-12-05T23:54:59Z"
+modules:
+    duplicate_finder_workflow:
+        dir_name: 重复文件查找与清理工作流
+        title: 重复文件查找与清理工作流
+        scope:
+            - duplicate_finder_workflow.py
+            - find_duplicated_files.py
+            - remove_duplicates_on_report.py
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    frontend:
+        dir_name: 电子书工具箱前端控制台
+        title: 电子书工具箱前端控制台
+        scope:
+            - frontend/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: zlibrary_workflows
+              reason: 前端控制台编排 Z-Library 账户配置与电子书批量下载，直接调用 zlibrary_workflows 的 CLI 入口脚本驱动后端处理流程。
+            - path: tests
+              reason: tests 套件覆盖 React/Vite 前端入口点与 CLI 工具，验证前端控制台与后端脚本编排的正确性。
+    misc_utilities:
+        dir_name: 电子书辅助工具集（misc_utilities）
+        title: 电子书辅助工具集（misc_utilities）
+        scope:
+            - clean_booknames.py
+            - doc2md.py
+            - env_config.py
+            - library_index.py
+            - fix_quota.py
+            - pull_md_images_to_local.py
+            - rename_epub_with_catalog.py
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    root:
+        dir_name: ebook-toolbox-plus 电子书处理工具箱（根模块）
+        title: ebook-toolbox-plus 电子书处理工具箱（根模块）
+        scope:
+            - README.md
+            - .gitignore
+            - Zlibrary_API_README.md
+        source_files: []
+        children:
+            - duplicate_finder_workflow
+            - frontend
+            - misc_utilities
+            - tests
+            - zlibrary_workflows
+        depends_on: []
+        related_to: []
+    tests:
+        dir_name: 单元测试套件（tests）
+        title: 单元测试套件（tests）
+        scope:
+            - tests/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    zlibrary_workflows:
+        dir_name: Z-Library 电子书下载工作流（异步 curl_cffi 版本）
+        title: Z-Library 电子书下载工作流（异步 curl_cffi 版本）
+        scope:
+            - Zlibrary.py
+            - zlibrary_runtime.py
+            - zlibrary_booklist_workflow.py
+            - collect_ebooks_with_booklists.py
+            - download_ebooks_from_zlibrary.py
+            - download_from_zlibrary_booklist.py
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: tests
+              reason: unittest 套件覆盖 zlibrary 运行时、eAPI 客户端及本地书单端到端工作流，是 zlibrary_workflows 的直接测试来源。
