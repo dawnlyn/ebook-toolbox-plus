@@ -9,6 +9,7 @@ counters of running tasks stay in memory and are merged into the snapshot.
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
@@ -20,6 +21,7 @@ from zlibrary_async_const import DOMAIN_CHOICES, ZlibConfigError
 ALLOWED_DL_PREFIX = "/dl/"
 MAX_ERROR_LENGTH = 300
 QUOTA_CACHE_SECONDS = 60.0
+RATE_WINDOW_SECONDS = 0.5
 
 
 def posix_path(value) -> str:
@@ -175,7 +177,7 @@ class DownloadManager:
             pass
 
     async def _run(self, record_id: int, link: str, hint: str, subdir: str, domain):
-        state = {"done": 0, "total": 0}
+        state = {"done": 0, "total": 0, "rate": 0.0, "mark_at": time.monotonic(), "mark_done": 0}
         try:
             async with self._semaphore:
                 self._live[record_id] = state
@@ -229,9 +231,17 @@ class DownloadManager:
 
     @staticmethod
     def _progress(state: dict, done, total) -> None:
+        """Track received bytes plus the byte rate of the most recent window."""
         state["done"] = int(done or 0)
         if total:
             state["total"] = int(total)
+
+        now = time.monotonic()
+        elapsed = now - state["mark_at"]
+        if elapsed >= RATE_WINDOW_SECONDS:
+            state["rate"] = round(max(0, state["done"] - state["mark_done"]) / elapsed, 1)
+            state["mark_at"] = now
+            state["mark_done"] = state["done"]
 
     async def _quota_exhausted(self, client) -> bool:
         """Read the daily quota at most once per window and count spendings locally.
@@ -263,6 +273,7 @@ class DownloadManager:
             if live:
                 record["bytes_done"] = live["done"]
                 record["bytes_total"] = live["total"]
+                record["bytes_per_second"] = live["rate"]
         running = sum(1 for record in records if record["status"] in store.ACTIVE_STATUSES)
         return {
             "records": records,

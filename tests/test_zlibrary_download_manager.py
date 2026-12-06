@@ -1,5 +1,6 @@
 import asyncio
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -154,6 +155,27 @@ class TargetTests(unittest.TestCase):
     def test_empty_link_raises(self):
         with self.assertRaises(ZlibConfigError):
             manager.resolve_download_target(self.client, "")
+
+
+class ProgressTests(unittest.TestCase):
+    def test_progress_reports_the_recent_byte_rate(self):
+        state = {"done": 0, "total": 0, "rate": 0.0, "mark_at": time.monotonic() - 1.0, "mark_done": 0}
+
+        manager.DownloadManager._progress(state, 4000, 10000)
+
+        self.assertEqual(state["done"], 4000)
+        self.assertEqual(state["total"], 10000)
+        self.assertGreater(state["rate"], 3000)
+        self.assertEqual(state["mark_done"], 4000)
+
+    def test_progress_inside_the_window_keeps_the_previous_rate(self):
+        state = {"done": 0, "total": 0, "rate": 123.0, "mark_at": time.monotonic(), "mark_done": 0}
+
+        manager.DownloadManager._progress(state, 500, 0)
+
+        self.assertEqual(state["done"], 500)
+        self.assertEqual(state["rate"], 123.0)
+        self.assertEqual(state["mark_done"], 0)
 
 
 class ManagerTests(unittest.IsolatedAsyncioTestCase):
@@ -363,6 +385,7 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot["records"][0]["status"], "downloading")
         self.assertEqual(snapshot["records"][0]["bytes_done"], 5)
         self.assertEqual(snapshot["records"][0]["bytes_total"], 20)
+        self.assertIn("bytes_per_second", snapshot["records"][0])
         await tool.wait_all()
 
     async def test_clear_removes_finished_records_only(self):
