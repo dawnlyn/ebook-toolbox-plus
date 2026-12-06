@@ -12,6 +12,7 @@ DOMAIN_CHOICES = ("z-library.sk", "z-lib.sk", "1lib.sk")
 
 LOGIN_PATH = "/rpc.php"
 EAPI_PROFILE_PATH = "/eapi/user/profile"
+EAPI_DOWNLOADED_PATH = "/eapi/user/book/downloaded"
 SEARCH_PATH = "/s/{query}"
 FULLTEXT_PATH = "/fulltext/{query}"
 BOOK_PATH = "/book/{id}"

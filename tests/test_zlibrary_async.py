@@ -372,6 +372,39 @@ class BooklistTests(unittest.TestCase):
         )
 
 
+class DownloadedBooksTests(unittest.TestCase):
+    def run_async(self, coro):
+        return asyncio.run(coro)
+
+    def loggedIn(self, script):
+        client, transport = client_for(dict(script, **{"rpc.php": LOGIN_OK}))
+        self.run_async(client.login("a@b.c", "pw"))
+        return client, transport
+
+    def test_follows_pagination_until_there_is_no_next(self):
+        page1 = json.dumps({"success": True, "books": [{"title": "甲", "author": "作者甲"}], "pagination": {"next": 2}})
+        page2 = json.dumps({"success": True, "books": [{"title": "乙", "author": "作者乙"}], "pagination": {"next": 0}})
+        client, transport = self.loggedIn({
+            "page=1&limit=200": page1,
+            "page=2&limit=200": page2,
+        })
+
+        books = self.run_async(client.downloaded_books(limit=200, pause=0))
+
+        self.assertEqual([b["title"] for b in books], ["甲", "乙"])
+        asked = [str(call) for call in transport.calls if "downloaded" in str(call)]
+        self.assertEqual(len(asked), 2)
+
+    def test_stops_at_max_pages(self):
+        endless = json.dumps({"success": True, "books": [{"title": "同一本", "author": "作者"}], "pagination": {"next": 2}})
+        looping = json.dumps({"success": True, "books": [{"title": "同一本", "author": "作者"}], "pagination": {"next": 3}})
+        client, _transport = self.loggedIn({"page=1&limit=200": endless, "page=2&limit=200": looping})
+
+        books = self.run_async(client.downloaded_books(limit=200, max_pages=2, pause=0))
+
+        self.assertEqual(len(books), 2)
+
+
 class BinaryDownloadTests(unittest.TestCase):
     """A challenge page must never be persisted in place of a book file."""
 

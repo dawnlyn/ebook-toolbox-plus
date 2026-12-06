@@ -137,6 +137,15 @@ def clear_completed_downloads(db_path: Path | str) -> int:
         return int(cursor.rowcount or 0)
 
 
+def reset_name_marks(db_path: Path | str) -> int:
+    """Clear every name-fixed verdict so the next run re-checks all records."""
+    path = Path(db_path)
+    with closing(_connect(path)) as conn:
+        cursor = conn.execute("UPDATE downloads SET name_fixed = '', error = '' WHERE name_fixed != ''")
+        conn.commit()
+        return int(cursor.rowcount or 0)
+
+
 def count_active_downloads(db_path: Path | str) -> int:
     path = Path(db_path)
     marks = ", ".join("?" for _ in ACTIVE_STATUSES)

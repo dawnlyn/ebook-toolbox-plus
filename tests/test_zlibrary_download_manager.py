@@ -12,18 +12,24 @@ from zlibrary_async_const import ZlibConfigError
 
 
 class FakeClient:
-    def __init__(self, root, results=None, limits=None, details=None):
+    def __init__(self, root, results=None, limits=None, details=None, downloaded=None):
         self.mirror = "https://z-library.sk"
         self.download_dir = Path(root)
         self.results = results or {}
         self.limits = limits if limits is not None else {"daily_remaining": 10}
         self.details = details or {}
+        self.downloaded = downloaded if downloaded is not None else []
         self.calls = []
         self.inflight = 0
         self.peak = 0
         self.limit_calls = 0
         self.meta_calls = 0
         self.meta_peak = 0
+        self.downloaded_calls = 0
+
+    async def downloaded_books(self, *, limit=200, max_pages=60, pause=0.0):
+        self.downloaded_calls += 1
+        return list(self.downloaded)
 
     async def get_limits(self):
         self.limit_calls += 1
@@ -627,21 +633,20 @@ class StopRetryTests(unittest.IsolatedAsyncioTestCase):
 class FixNamesTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self._temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp.cleanup)
         self.root = Path(self._temp.name)
         self.books = self.root / "books"
         self.books.mkdir()
         self.client = FakeClient(self.books)
         self.tool = build_manager(self.root, self.client, limit=2)
 
-    def tearDown(self):
-        self._temp.cleanup()
-
-    def seed(self, name, book_url, status="done"):
-        path = self.books / name
+    def seed(self, filename, name=None, book_url="", status="done"):
+        """按磁盘文件和记录名造一条记录；不传 name 时记录名取文件 stem。"""
+        path = self.books / filename
         path.write_bytes(b"body")
         record_id = store.insert_download(
             self.tool.db_path,
-            name=name.rsplit(".", 1)[0],
+            name=name if name is not None else Path(filename).stem,
             link="https://z-library.sk/dl/x",
             path=str(path).replace("\\", "/"),
             status=status,
@@ -649,100 +654,105 @@ class FixNamesTests(unittest.IsolatedAsyncioTestCase):
         )
         return record_id, path
 
-    async def test_enqueue_formats_the_name_and_keeps_the_book_reference(self):
-        await self.tool.enqueue([
-            {
-                "link": "https://z-library.sk/dl/a",
-                "filename_hint": "活着",
-                "authors": ["余华"],
-                "book_ref": "https://z-library.sk/book/T1/x.html",
-            }
-        ])
-        await self.tool.wait_all()
+    def entry(self, title, author):
+        return {"title": title, "author": author}
+
+    def test_title_key_ignores_replaced_separators(self):
+        self.assertEqual(manager.title_key("Bats: An Illustrated Guide"), manager.title_key("Bats_ An Illustrated Guide"))
+        self.assertEqual(manager.title_key("常见树木 / 1 北方"), manager.title_key("常见树木1北方"))
+        self.assertEqual(manager.title_key(""), "")
+
+    async def test_author_is_taken_from_the_site_list_not_the_record(self):
+        self.client.downloaded = [self.entry("活着", "余华")]
+        record_id, path = self.seed("活着.epub")
+
+        summary = await self.tool.fix_names()
         row = store.fetch_downloads(self.tool.db_path)[0]
 
-        self.assertEqual(row["name"], "活着 (余华)")
-        self.assertEqual(row["book_url"], "https://z-library.sk/book/T1/x.html")
-        self.assertTrue(row["path"].endswith("活着 (余华)"))
-
-    async def test_renames_to_title_with_author_and_remembers_it(self):
-        _, path = self.seed("植物知道地球的奥秘.epub", "https://z-library.sk/book/TOK1/x.html")
-        self.client.details["TOK1"] = {
-            "name": "植物知道地球的奥秘",
-            "authors": [{"author": "戴维·比尔林"}],
-        }
-
-        summary = await self.tool.fix_names()
-        rows = store.fetch_downloads(self.tool.db_path)
-
         self.assertEqual(summary["renamed"], 1)
-        wanted = self.books / "植物知道地球的奥秘 (戴维·比尔林).epub"
-        self.assertTrue(wanted.exists())
-        self.assertFalse(path.exists())
-        self.assertEqual(rows[0]["name_fixed"], "ok")
-        self.assertEqual(rows[0]["name"], "植物知道地球的奥秘 (戴维·比尔林)")
-        self.assertTrue(rows[0]["path"].endswith("植物知道地球的奥秘 (戴维·比尔林).epub"))
-
-        # 已确认正确的行不再查询接口，避免 5xx 重试时重复请求
-        second = await self.tool.fix_names()
-        self.assertEqual(second["checked"], 0)
-        self.assertEqual(self.client.meta_calls, 1)
-
-    async def test_already_correct_rows_are_marked_without_renaming(self):
-        _, path = self.seed("活着 (余华).epub", "https://z-library.sk/book/TOK2/x.html")
-        self.client.details["TOK2"] = {"name": "活着", "authors": [{"author": "余华"}]}
-
-        summary = await self.tool.fix_names()
-        rows = store.fetch_downloads(self.tool.db_path)
-
-        self.assertEqual(summary["already"], 1)
-        self.assertTrue(path.exists())
-        self.assertEqual(rows[0]["name_fixed"], "ok")
-
-    def seed_mismatch(self, filename, wanted_name, book_url=""):
-        """记录里的名字与磁盘文件不一致，正是旧代码把禁用字符换成下划线留下的那种。"""
-        path = self.books / filename
-        path.write_bytes(b"body")
-        record_id = store.insert_download(
-            self.tool.db_path,
-            name=wanted_name,
-            link="https://z-library.sk/dl/x",
-            path=str(path).replace("\\", "/"),
-            status="done",
-            book_url=book_url,
-        )
-        return record_id, path
-
-    async def test_lookup_failure_falls_back_to_the_recorded_name(self):
-        _, path = self.seed_mismatch("旧名.epub", "活着 (余华)", "https://z-library.sk/book/TOK3/x.html")
-        self.client.details["TOK3"] = "boom"
-
-        summary = await self.tool.fix_names()
-        rows = store.fetch_downloads(self.tool.db_path)
-
-        self.assertEqual(summary["renamed"], 1)
-        self.assertEqual(rows[0]["name_fixed"], "ok")
-        self.assertEqual(rows[0]["error"], "")
         self.assertFalse(path.exists())
         self.assertTrue((self.books / "活着 (余华).epub").exists())
+        self.assertEqual(row["name"], "活着 (余华)")
+        self.assertEqual(row["path"], str(self.books / "活着 (余华).epub").replace("\\", "/"))
+        self.assertEqual(row["name_fixed"], "ok")
+        self.assertEqual(row["error"], "")
+        self.assertEqual(record_id, row["id"])
 
-    async def test_records_without_a_book_reference_still_rename(self):
-        _, path = self.seed_mismatch("Bats_ An Illustrated Guide.pdf", "Bats: An Illustrated Guide")
+    async def test_first_author_wins_when_the_site_lists_several(self):
+        self.client.downloaded = [self.entry("哈利波特全集", "Rowling J.K., J.K.罗琳, 马爱农")]
+        self.seed("哈利波特全集.epub")
 
         summary = await self.tool.fix_names()
-        rows = store.fetch_downloads(self.tool.db_path)
 
         self.assertEqual(summary["renamed"], 1)
-        self.assertEqual(self.client.meta_calls, 0)
-        self.assertEqual(Path(rows[0]["path"]).name, "Bats An Illustrated Guide.pdf")
-        self.assertFalse(path.exists())
-        self.assertTrue((self.books / "Bats An Illustrated Guide.pdf").exists())
+        self.assertTrue((self.books / "哈利波特全集 (Rowling J.K).epub").exists())
+
+    async def test_same_title_with_different_authors_is_left_alone(self):
+        self.client.downloaded = [self.entry("活着", "余华"), self.entry("活着", "牛大春")]
+        _record_id, path = self.seed("活着.epub")
+
+        summary = await self.tool.fix_names()
+        row = store.fetch_downloads(self.tool.db_path)[0]
+
+        self.assertEqual(summary["ambiguous"], 1)
+        self.assertEqual(summary["renamed"], 0)
+        self.assertTrue(path.exists())
+        self.assertEqual(row["name_fixed"], "")
+        self.assertIn("同名不同作者", row["error"])
+
+    async def test_record_absent_from_the_site_list_is_reported(self):
+        self.client.downloaded = [self.entry("别的书", "某人")]
+        _record_id, path = self.seed("查不到的书.epub")
+
+        summary = await self.tool.fix_names()
+        row = store.fetch_downloads(self.tool.db_path)[0]
+
+        self.assertEqual(summary["unmatched"], 1)
+        self.assertTrue(path.exists())
+        self.assertEqual(row["name_fixed"], "")
+        self.assertIn("无法确定作者", row["error"])
+
+    async def test_book_link_metadata_wins_over_the_list(self):
+        self.client.downloaded = [self.entry("活着", "错误作者")]
+        self.client.details["TOK1"] = {"name": "活着", "authors": [{"author": "余华"}]}
+        self.seed("活着.epub", book_url="https://z-library.sk/book/TOK1/x.html")
+
+        summary = await self.tool.fix_names()
+
+        self.assertEqual(summary["renamed"], 1)
+        self.assertTrue((self.books / "活着 (余华).epub").exists())
+        self.assertEqual(self.client.meta_calls, 1)
+
+    async def test_metadata_failure_falls_back_to_the_site_list(self):
+        self.client.downloaded = [self.entry("活着", "余华")]
+        self.client.results = {}
+        self.client.details["TOK2"] = "boom"
+        _record_id, path = self.seed("活着.epub", book_url="https://z-library.sk/book/TOK2/x.html")
+
+        summary = await self.tool.fix_names()
+
+        self.assertEqual(summary["renamed"], 1)
+        self.assertEqual(summary["failed"], 0)
+        self.assertTrue((self.books / "活着 (余华).epub").exists())
+
+    async def test_site_list_is_walked_once_per_run(self):
+        self.client.downloaded = [self.entry("甲", "作者甲"), self.entry("乙", "作者乙")]
+        self.seed("甲.epub")
+        self.seed("乙.epub")
+        self.seed("丙.epub")
+
+        summary = await self.tool.fix_names()
+
+        self.assertEqual(self.client.downloaded_calls, 1)
+        self.assertEqual(summary["renamed"], 2)
+        self.assertEqual(summary["unmatched"], 1)
 
     async def test_duplicate_records_of_one_file_are_updated_together(self):
-        first, path = self.seed_mismatch("活着.epub", "活着 (余华)")
+        self.client.downloaded = [self.entry("活着", "余华")]
+        first, path = self.seed("活着.epub")
         second = store.insert_download(
             self.tool.db_path,
-            name="活着 (余华)",
+            name="活着",
             link="https://z-library.sk/dl/x",
             path=str(path).replace("\\", "/"),
             status="reused",
@@ -752,62 +762,122 @@ class FixNamesTests(unittest.IsolatedAsyncioTestCase):
         rows = {row["id"]: row for row in store.fetch_downloads(self.tool.db_path)}
 
         self.assertEqual(summary["renamed"], 2)
-        self.assertEqual(self.client.meta_calls, 0)
         renamed = (self.books / "活着 (余华).epub").resolve()
         self.assertTrue(renamed.exists())
         for record_id in (first, second):
             self.assertEqual(rows[record_id]["name_fixed"], "ok")
             self.assertEqual(Path(rows[record_id]["path"]).resolve(), renamed)
 
-    async def test_rename_refuses_to_overwrite_an_existing_file(self):
-        _, path = self.seed("旧名.epub", "https://z-library.sk/book/TOK4/x.html")
-        (self.books / "活着 (余华).epub").write_bytes(b"someone else")
-        self.client.details["TOK4"] = {"name": "活着", "authors": [{"author": "余华"}]}
+    def test_first_listed_author_handles_site_separators(self):
+        self.assertEqual(manager.first_listed_author("黄年来 / Huang Nianlai"), "黄年来")
+        self.assertEqual(manager.first_listed_author("珍妮佛·杜德娜 & 塞缪尔·斯滕伯格"), "珍妮佛·杜德娜")
+        self.assertEqual(manager.first_listed_author("李可,王雅婷(译者)"), "李可")
+        self.assertEqual(manager.first_listed_author("Qian Yi"), "Qian Yi")
+        self.assertEqual(manager.first_listed_author(""), "")
+
+    async def test_hard_truncated_name_matches_without_ellipsis(self):
+        title = "中国大型真菌原色图鉴 Colored Illustration Of Macrofungi Mushrooms of China"
+        self.client.downloaded = [self.entry(title, "黄年来 / Huang Nianlai")]
+        cut = title[:40]
+        _record_id, path = self.seed("真菌图鉴.epub", name=cut)
 
         summary = await self.tool.fix_names()
-        rows = store.fetch_downloads(self.tool.db_path)
+        row = store.fetch_downloads(self.tool.db_path)[0]
 
-        self.assertEqual(summary["failed"], 1)
-        self.assertIn("已存在", rows[0]["error"])
-        self.assertTrue(path.exists())
-        self.assertEqual((self.books / "活着 (余华).epub").read_bytes(), b"someone else")
+        self.assertEqual(summary["renamed"], 1)
+        self.assertEqual(row["name"], f"{title[:63]}… (黄年来)" if len(title) > 64 else f"{title} (黄年来)")
+        self.assertFalse(path.exists())
+        self.assertTrue(any(f.startswith("中国大型真菌原色图鉴") and f.endswith(".epub") for f in [q.name for q in self.books.iterdir()]))
 
-    async def test_missing_local_file_is_skipped_and_the_run_continues(self):
-        self.seed("将被删除.epub", "https://z-library.sk/book/TOK5/x.html")
-        (self.books / "将被删除.epub").unlink()
-        self.seed("还在的书.epub", "https://z-library.sk/book/TOK6/x.html")
-        self.client.details["TOK5"] = {"name": "活着", "authors": [{"author": "余华"}]}
-        self.client.details["TOK6"] = {"name": "还在的书", "authors": [{"author": "某人"}]}
+    async def test_truncated_record_name_matches_by_prefix(self):
+        title = "马" * 70
+        self.client.downloaded = [self.entry(title, "某作者")]
+        truncated = title[:63] + "…"
+        _record_id, path = self.seed("长书名.epub", name=truncated)
 
         summary = await self.tool.fix_names()
-        rows = {row["book_url"]: row for row in store.fetch_downloads(self.tool.db_path)}
+        row = store.fetch_downloads(self.tool.db_path)[0]
+
+        self.assertEqual(summary["renamed"], 1)
+        self.assertEqual(row["name"], title[:63] + "… (某作者)")
+        self.assertTrue((self.books / f"{title[:63]}… (某作者).epub").exists())
+
+    async def test_correct_name_is_marked_without_touching_the_file(self):
+        self.client.downloaded = [self.entry("活着", "余华")]
+        _record_id, path = self.seed("活着 (余华).epub")
+        before = path.stat().st_mtime_ns
+
+        summary = await self.tool.fix_names()
+        row = store.fetch_downloads(self.tool.db_path)[0]
+
+        self.assertEqual(summary["already"], 1)
+        self.assertEqual(summary["renamed"], 0)
+        self.assertEqual(row["name_fixed"], "ok")
+        self.assertEqual(path.stat().st_mtime_ns, before)
+
+    async def test_missing_file_is_skipped_without_any_request(self):
+        self.client.downloaded = [self.entry("活着", "余华")]
+        record_id, path = self.seed("活着.epub")
+        path.unlink()
+
+        summary = await self.tool.fix_names()
+        row = store.fetch_downloads(self.tool.db_path)[0]
 
         self.assertEqual(summary["skipped"], 1)
-        self.assertEqual(summary["renamed"], 1)
         self.assertEqual(summary["failed"], 0)
-        self.assertEqual(rows["https://z-library.sk/book/TOK5/x.html"]["name_fixed"], "")
-        self.assertEqual(rows["https://z-library.sk/book/TOK6/x.html"]["name_fixed"], "ok")
-        self.assertTrue((self.books / "还在的书 (某人).epub").exists())
+        self.assertEqual(self.client.downloaded_calls, 0)
+        self.assertEqual(row["name_fixed"], "")
+        self.assertEqual(row["error"], "")
+
+    async def test_rename_refuses_to_overwrite_an_existing_file(self):
+        self.client.downloaded = [self.entry("活着", "余华")]
+        _record_id, path = self.seed("活着.epub")
+        (self.books / "活着 (余华).epub").write_bytes(b"someone else")
+
+        summary = await self.tool.fix_names()
+        row = store.fetch_downloads(self.tool.db_path)[0]
+
+        self.assertEqual(summary["failed"], 1)
+        self.assertTrue(path.exists())
+        self.assertEqual((self.books / "活着 (余华).epub").read_bytes(), b"someone else")
+        self.assertIn("已存在", row["error"])
 
     async def test_unfinished_rows_are_not_considered(self):
+        self.client.downloaded = [self.entry("活着", "余华")]
         for status in ("queued", "downloading", "failed"):
-            store.insert_download(self.tool.db_path, name="x", status=status, book_url="https://x/book/T/x.html")
+            store.insert_download(self.tool.db_path, name="x", status=status)
 
         summary = await self.tool.fix_names()
 
         self.assertEqual(summary["checked"], 0)
-        self.assertEqual(self.client.meta_calls, 0)
+        self.assertEqual(self.client.downloaded_calls, 0)
 
-    async def test_metadata_queries_share_the_download_gate(self):
-        self.client.limits = {"daily_remaining": 10}
-        self.client.details = {f"T{i}": {"name": f"书{i}", "authors": []} for i in range(8)}
-        for i in range(8):
-            self.seed(f"old{i}.epub", f"https://z-library.sk/book/T{i}/x.html")
+    async def test_index_failure_leaves_rows_open(self):
+        async def explode():
+            raise RuntimeError("接口 503")
+
+        self.client.downloaded_books = explode
+        _record_id, path = self.seed("活着.epub")
 
         summary = await self.tool.fix_names()
+        row = store.fetch_downloads(self.tool.db_path)[0]
 
-        self.assertEqual(summary["renamed"], 8)
-        self.assertEqual(self.client.meta_peak, 2)
+        self.assertEqual(summary["unmatched"], 1)
+        self.assertTrue(path.exists())
+        self.assertEqual(row["name_fixed"], "")
+
+    async def test_reset_name_marks_reopens_every_verdict(self):
+        self.client.downloaded = [self.entry("活着", "余华")]
+        self.seed("活着.epub")
+        await self.tool.fix_names()
+        self.assertEqual(store.fetch_downloads(self.tool.db_path)[0]["name_fixed"], "ok")
+
+        reset = store.reset_name_marks(self.tool.db_path)
+        rows = store.fetch_downloads(self.tool.db_path)
+
+        self.assertEqual(reset, 1)
+        self.assertEqual(rows[0]["name_fixed"], "")
+        self.assertEqual(rows[0]["error"], "")
 
 
 class LocalMatchTests(unittest.TestCase):

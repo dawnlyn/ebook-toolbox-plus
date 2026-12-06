@@ -10,6 +10,7 @@ configuration arrives via ``proxies`` or through :meth:`ZlibClient.from_env`.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from pathlib import Path
 from urllib.parse import quote, unquote
@@ -19,6 +20,7 @@ from zlibrary_async_const import (
     DOWNLOAD_HISTORY_PATH,
     DOWNLOADS_PAGE_PATH,
     EAPI_PROFILE_PATH,
+    EAPI_DOWNLOADED_PATH,
     IMPERSONATE,
     LOGIN_PATH,
     TIMEOUT_TOTAL,
@@ -327,6 +329,26 @@ class ZlibClient:
             limits = parse_limits_html(page_html(response, url), url)
             limits["source"] = "html"
             return limits
+
+    async def downloaded_books(self, *, limit: int = 200, max_pages: int = 60, pause: float = 0.4) -> list[dict]:
+        """Walk the site's own downloaded-book list and return its entries verbatim.
+
+        Each entry carries ``title``, ``author`` (comma separated), ``extension`` and
+        ``filesize``. Pages of 200 keep a few thousand books down to a couple of dozen
+        requests instead of one query per title.
+        """
+        self._require_profile()
+        entries = []
+        page = 1
+        while page and page <= max_pages:
+            url = "%s%s?page=%d&limit=%d" % (self.mirror, EAPI_DOWNLOADED_PATH, page, int(limit))
+            response = await self.transport.fetch(url)
+            document = _json_object(page_html(response, url), "downloaded response")
+            entries.extend(document.get("books") or [])
+            page = int((document.get("pagination") or {}).get("next") or 0)
+            if page:
+                await asyncio.sleep(pause)
+        return entries
 
     async def download_history(
         self, *, page: int = 1, date_from: date = None, date_to: date = None

@@ -9,6 +9,7 @@ counters of running tasks stay in memory and are merged into the snapshot.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -30,6 +31,34 @@ def book_token(raw) -> str:
     if "/book/" not in value:
         return ""
     return value.split("/book/")[1].split("/")[0].split("?")[0]
+
+
+AUTHOR_TAIL = re.compile(r"\s*\([^()]*\)$")
+AUTHOR_SPLIT = re.compile(r"[,;，；/&|]+")
+PREFIX_MIN_KEY = 12
+
+
+def first_listed_author(raw) -> str:
+    """站点 ``author`` 字段里排在最前的一位作者。
+
+    该字段用多种分隔符混排多位作者与译者，例如 ``黄年来 / Huang Nianlai``、
+    ``珍妮佛·杜德娜 & 塞缪尔·斯滕伯格``、``李可,王雅婷(译者)``。
+    """
+    for chunk in AUTHOR_SPLIT.split(str(raw or "")):
+        name = chunk.strip().strip("[]【】 ").rstrip("著译 ")
+        if name:
+            return name
+    return ""
+
+
+def title_key(value) -> str:
+    """归一化标题，用于把下载记录和站点的已下载书目对上。
+
+    磁盘上的旧名字是把分隔符换成下划线的版本，记录里的名字是删掉禁用字符并被截断过的版本，
+    站点标题里还有全角与半角标点、弯引号与直引号的差别。只保留字母、数字和中日韩文字，
+    三者才能相等。
+    """
+    return "".join(ch for ch in str(value or "").lower() if ch.isalnum())
 
 
 def posix_path(value) -> str:
@@ -208,23 +237,35 @@ class DownloadManager:
         return {"stopped": len(ids), "ids": ids}
 
     async def fix_names(self) -> dict:
-        """Rename finished downloads to ``标题 (作者)`` using the site's metadata.
+        """Rename finished downloads to ``标题 (作者)`` using the site's own metadata.
 
-        Records are grouped by their full path first: one file is queried and renamed once,
-        and every record pointing at it is updated to the new path, so a file listed twice
-        counts as two operations. Rows already recorded as correct are skipped outright, so
-        a run that hits 5xx can simply be clicked again without re-querying the good ones.
-        The metadata queries share the download concurrency gate.
+        The author never comes from the record itself: a record can only be wrong the same
+        way the file on disk is. It comes from the book link when the record carries one and
+        otherwise from the site's downloaded-book list, which is walked once per run.
+
+        Records are grouped by their full path, so one file is renamed once and every record
+        pointing at it gets the new path — a file listed twice counts as two operations. Only
+        rows whose name is confirmed against the site are marked ``ok``; unresolved ones stay
+        open so the next click retries them. Metadata queries share the download gate.
         """
         rows = [
             row
             for row in store.fetch_downloads(self.db_path)
             if row["status"] in ("done", "reused") and row.get("name_fixed") != "ok"
         ]
-        summary = {"checked": len(rows), "renamed": 0, "already": 0, "failed": 0, "skipped": 0}
+        summary = {
+            "checked": len(rows),
+            "renamed": 0,
+            "already": 0,
+            "failed": 0,
+            "skipped": 0,
+            "unmatched": 0,
+            "ambiguous": 0,
+        }
         if not rows:
             return summary
 
+        self._author_index_task = None
         groups = {}
         for row in rows:
             groups.setdefault(row.get("path") or f"#row-{row['id']}", []).append(row)
@@ -234,13 +275,56 @@ class DownloadManager:
             summary[outcome] += len(group)
         return summary
 
-    async def _fix_group(self, rows: list[dict]) -> str:
-        """Resolve one file and apply the verdict to every record that points at it.
+    async def author_index(self) -> dict:
+        """``{归一化标题: {作者串: 站点标题}}``，取自站点自己的已下载书目。"""
+        try:
+            client = await self._resolve_client(None)
+            entries = await client.downloaded_books()
+        except Exception:
+            return {}
+        index = {}
+        for entry in entries or []:
+            title = str(entry.get("title") or "").strip()
+            if not title:
+                continue
+            index.setdefault(title_key(title), {})[str(entry.get("author") or "").strip()] = title
+        return index
 
-        The record's own ``name`` already holds the ``标题 (作者)`` form, so a file that is
-        on disk under an older spelling is renamed without asking the site. A book link,
-        when the record has one, only refines that target name.
-        """
+    def _author_from_index(self, index: dict, name: str, stem: str):
+        """站点书目里这本书的作者；查不到返回 ``None``，同名不同作者返回 ``"ambiguous"``。"""
+        found = {}
+        probes = []
+        for value in (name, stem):
+            raw = str(value or "").strip()
+            probes.append(raw)
+            stripped = AUTHOR_TAIL.sub("", raw).strip()
+            if stripped and stripped != raw:
+                probes.append(stripped)
+        for raw in probes:
+            key = title_key(raw)
+            if not key:
+                continue
+            if key in index:
+                found.update(index[key])
+            elif len(key) >= PREFIX_MIN_KEY:
+                # 记录名可能被旧规则硬截断过（没有省略号），够长的键按前缀找
+                for title, entry in index.items():
+                    if title.startswith(key):
+                        found.update(entry)
+        if not found:
+            return None
+        if len(found) > 1:
+            return "ambiguous"
+        return next(iter(found.items()))
+
+    async def _index(self) -> dict:
+        """本轮共享的站点书目；第一次有人需要时才拉，之后复用同一个结果。"""
+        if getattr(self, "_author_index_task", None) is None:
+            self._author_index_task = asyncio.ensure_future(self.author_index())
+        return await self._author_index_task
+
+    async def _fix_group(self, rows: list[dict]) -> str:
+        """Resolve one file against the site and apply the verdict to every record for it."""
         first = rows[0]
         path_text = first.get("path") or ""
         if not path_text:
@@ -251,11 +335,19 @@ class DownloadManager:
             # 完整路径对不上就是不在本机：跳过并继续下一条，不消耗请求
             return "skipped"
 
-        # 目标名再过一遍命名规则：旧记录里存的可能还是带禁用字符的原标题
-        wanted = book_filename((first.get("name") or "").strip())
-        wanted = await self._metadata_name(first, source) or wanted
+        wanted = await self._metadata_name(first, source)
         if not wanted:
-            return "skipped"
+            index = await self._index()
+            hit = self._author_from_index(index, first.get("name") or "", source.stem)
+            if hit == "ambiguous":
+                self._mark_rows(rows, "", "站点书目里同名不同作者，未擅自动手")
+                return "ambiguous"
+            if hit:
+                author, title = hit
+                wanted = book_filename(title, [first_listed_author(author)])
+        if not wanted:
+            self._mark_rows(rows, "", "站点已下载书目里没有这本书，无法确定作者")
+            return "unmatched"
 
         if source.stem == wanted:
             self._mark_rows(rows, "ok", "", name=wanted, path=posix_path(source))
