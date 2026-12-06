@@ -89,14 +89,14 @@ def update_download(db_path: Path | str, record_id: int, **fields) -> None:
 
 
 def fetch_downloads(db_path: Path | str, *, statuses: tuple[str, ...] | None = None) -> list[dict]:
-    """Return every record, newest first; optionally filtered by status."""
+    """Return every record oldest first; optionally filtered by status."""
     path = Path(db_path)
     query = "SELECT * FROM downloads"
     args: list = []
     if statuses:
         query += " WHERE status IN (%s)" % ", ".join("?" for _ in statuses)
         args = list(statuses)
-    query += " ORDER BY id DESC"
+    query += " ORDER BY id"
     with closing(_connect(path)) as conn:
         return [dict(row) for row in conn.execute(query, args).fetchall()]
 

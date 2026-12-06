@@ -342,6 +342,25 @@ class FetchBinaryTests(unittest.TestCase):
         self.assertEqual(tr.suffix_of("evil.verylongsuffix"), "")
         self.assertEqual(tr.suffix_of(""), "")
 
+    def test_dotted_book_name_still_gets_the_real_extension(self):
+        binary = Streamed(chunks=(b"%PDF-1.7 x",), headers={"content-type": "application/pdf"})
+        transport = tr.CurlTransport(session_factory=lambda: stream_session(binary))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "[发现之旅]14.化石-洪荒世界的印记"
+            outcome = self.run_async(transport.fetch_binary("https://z-library.sk/dl/x", target))
+            self.assertEqual(Path(outcome["path"]).name, "[发现之旅]14.化石-洪荒世界的印记.pdf")
+            self.assertTrue(Path(outcome["path"]).exists())
+        self.run_async(transport.close())
+
+    def test_an_existing_extension_is_not_appended_twice(self):
+        binary = Streamed(chunks=(b"%PDF-1.7 x",), headers={"content-type": "application/pdf"})
+        transport = tr.CurlTransport(session_factory=lambda: stream_session(binary))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "书.pdf"
+            outcome = self.run_async(transport.fetch_binary("https://z-library.sk/dl/x", target))
+            self.assertEqual(Path(outcome["path"]).name, "书.pdf")
+        self.run_async(transport.close())
+
     def test_rfc5987_filename_is_percent_decoded(self):
         got = tr.content_disposition_filename(
             {"content-disposition": "attachment; filename*=UTF-8''%E5%B1%80%E5%A4%96%E4%BA%BA.pdf"}

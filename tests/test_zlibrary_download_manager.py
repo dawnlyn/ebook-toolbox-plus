@@ -91,13 +91,13 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(row["bytes_total"], 0)
         self.assertEqual(row["error"], "未登录")
 
-    def test_fetch_is_newest_first(self):
+    def test_fetch_is_oldest_first(self):
         first = store.insert_download(self.db, name="first")
         second = store.insert_download(self.db, name="second")
 
         rows = store.fetch_downloads(self.db)
 
-        self.assertEqual([row["id"] for row in rows], [second, first])
+        self.assertEqual([row["id"] for row in rows], [first, second])
 
     def test_clear_keeps_running_records(self):
         running = store.insert_download(self.db, name="running", status="downloading")
@@ -251,6 +251,49 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(rows[0]["status"], "reused")
         self.assertEqual(rows[0]["bytes_done"], 7)
+
+    async def test_retry_failed_reruns_and_resets_the_row(self):
+        client = FakeClient(self.target_dir, results={"https://z-library.sk/dl/bad": "boom"})
+        tool = build_manager(self.root, client, limit=2)
+
+        await tool.enqueue([
+            {"link": "https://z-library.sk/dl/bad", "filename_hint": "bad.epub"},
+            {"link": "https://z-library.sk/dl/good", "filename_hint": "good.epub"},
+        ])
+        await tool.wait_all()
+        rows = {row["link"]: row for row in store.fetch_downloads(tool.db_path)}
+        self.assertEqual(rows["https://z-library.sk/dl/bad"]["status"], "failed")
+
+        leftover = self.target_dir / "bad.epub.part"
+        leftover.write_bytes(b"half written")
+        client.results.pop("https://z-library.sk/dl/bad")
+
+        result = await tool.retry_failed()
+        await tool.wait_all()
+        rows = {row["link"]: row for row in store.fetch_downloads(tool.db_path)}
+
+        self.assertEqual(result["retried"], 1)
+        self.assertEqual(result["ids"], [rows["https://z-library.sk/dl/bad"]["id"]])
+        self.assertEqual(rows["https://z-library.sk/dl/bad"]["status"], "done")
+        self.assertEqual(rows["https://z-library.sk/dl/bad"]["error"], "")
+        self.assertEqual(rows["https://z-library.sk/dl/bad"]["bytes_done"], 12)
+        self.assertTrue(rows["https://z-library.sk/dl/bad"]["path"].endswith("bad.epub"))
+        self.assertFalse(leftover.exists())
+        self.assertEqual(rows["https://z-library.sk/dl/good"]["status"], "done")
+
+    async def test_retry_without_failures_changes_nothing(self):
+        client = FakeClient(self.target_dir)
+        tool = build_manager(self.root, client, limit=2)
+        await tool.enqueue([{"link": "https://z-library.sk/dl/a", "filename_hint": "a.epub"}])
+        await tool.wait_all()
+        before = store.fetch_downloads(tool.db_path)
+
+        result = await tool.retry_failed()
+        await tool.wait_all()
+        after = store.fetch_downloads(tool.db_path)
+
+        self.assertEqual(result, {"retried": 0, "ids": []})
+        self.assertEqual(before, after)
 
     async def test_snapshot_reports_live_progress(self):
         class SlowClient(FakeClient):

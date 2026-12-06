@@ -119,10 +119,58 @@ class DownloadManager:
                 created_at=_stamp(),
             )
             created.append(record_id)
-            task = asyncio.create_task(self._run(record_id, link, hint, subdir, domain))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            self._spawn(record_id, link, hint, subdir, domain)
         return created
+
+    def _spawn(self, record_id: int, link: str, hint: str, subdir: str, domain) -> None:
+        task = asyncio.create_task(self._run(record_id, link, hint, subdir, domain))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def retry_failed(self) -> dict:
+        """Re-run every failed record: drop its temp file, reset the row, queue it again."""
+        rows = store.fetch_downloads(self.db_path, statuses=("failed",))
+        if not rows:
+            return {"retried": 0, "ids": []}
+
+        base = None
+        try:
+            client = await self._resolve_client(rows[0].get("domain") or None)
+            base = client.download_dir
+        except Exception:
+            base = None
+
+        ids = []
+        for row in rows:
+            self._drop_temp_file(row, base)
+            store.update_download(
+                self.db_path,
+                row["id"],
+                status="queued",
+                path="",
+                bytes_done=0,
+                bytes_total=0,
+                error="",
+                finished_at="",
+            )
+            self._spawn(row["id"], row["link"], row["name"], "", row.get("domain") or "")
+            ids.append(row["id"])
+        return {"retried": len(ids), "ids": ids}
+
+    @staticmethod
+    def _drop_temp_file(row: dict, base) -> None:
+        """Remove the ``.part`` a crashed or cancelled task left behind."""
+        name = row.get("path") or ""
+        if not name and row.get("name") and base is not None:
+            from zlibrary_booklist_workflow import safe_filename
+
+            name = str(Path(base) / safe_filename(row["name"] or "book"))
+        if not name:
+            return
+        try:
+            Path(name + ".part").unlink(missing_ok=True)
+        except OSError:
+            pass
 
     async def _run(self, record_id: int, link: str, hint: str, subdir: str, domain):
         state = {"done": 0, "total": 0}

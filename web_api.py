@@ -532,6 +532,15 @@ async def zlib_downloads_clear(request: Request):
     return {"ok": True, **result}
 
 
+@app.post("/api/zlib/downloads/retry")
+async def zlib_downloads_retry(request: Request):
+    try:
+        result = await _download_manager(request).retry_failed()
+    except Exception as exc:
+        return zlib_failure(exc)
+    return {"ok": True, **result}
+
+
 def _book_token(href: str) -> str:
     """Take the canonical 10-char book token out of any /book/<token>/ url."""
     if "/book/" not in (href or ""):

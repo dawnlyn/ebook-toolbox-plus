@@ -202,9 +202,9 @@ class CurlTransport:
             raise ParseFailed("下载失败 HTTP %s: %s" % (status, url), http_status=status)
 
         suggested = content_disposition_filename(headers)
-        if not dest.suffix:
-            # An azw3 arrives as application/octet-stream; only the suggested
-            # filename carries its extension, so it wins over the mime guess.
+        if not suffix_of(dest.name):
+            # 书名里的点不是扩展名（如 "[发现之旅]14.化石-洪荒世界的印记"），
+            # 因此只认真正的扩展名；azw3 的 mime 是 octet-stream，建议文件名优先。
             guess = suffix_of(suggested) or extension_for_content_type(content_type)
             if guess:
                 dest = dest.with_name(dest.name + guess)
