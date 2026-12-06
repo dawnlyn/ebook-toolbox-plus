@@ -3,6 +3,7 @@ import {
   clearDownloads,
   fetchDownloads,
   formatBytes,
+  formatSpeed,
   formatStamp,
   progressPercent,
   retryDownloads,
@@ -95,9 +96,9 @@ export default function DownloadsPage({ logged, active }: Props) {
 
   return (
     <section className="glass-panel" style={{ padding: '1.4rem' }}>
-      <div className="page-head">
-        <h2>下载列表</h2>
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+      <div className="dl-toolbar">
+        <h2 style={{ fontSize: '1.1rem' }}>下载列表</h2>
+        <div className="buttons">
           <button type="button" onClick={() => void load()} disabled={busy}>
             刷新
           </button>
@@ -127,6 +128,7 @@ export default function DownloadsPage({ logged, active }: Props) {
               <th>文件名</th>
               <th>完整路径</th>
               <th>进度</th>
+              <th>速度</th>
               <th>时间</th>
             </tr>
           </thead>
@@ -151,6 +153,7 @@ export default function DownloadsPage({ logged, active }: Props) {
                     {record.bytes_total ? ` / ${formatBytes(record.bytes_total)}` : ''}
                   </span>
                 </td>
+                <td style={{ whiteSpace: 'nowrap' }}>{formatSpeed(record)}</td>
                 <td title={record.finished_at ? `完成于 ${formatStamp(record.finished_at)}` : undefined}>
                   {formatStamp(record.created_at)}
                 </td>

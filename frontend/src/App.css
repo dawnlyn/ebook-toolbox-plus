@@ -794,6 +794,27 @@ button:disabled {
   height: 7px;
 }
 
+/* 下载列表的固定工具条：贴在内容区顶部，不随列表滚动 */
+.dl-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: -1.4rem -1.4rem 0.9rem;
+  padding: 0.7rem 1rem;
+  background: rgba(15, 23, 42, 0.94);
+  border-bottom: 1px solid var(--glass-border);
+  border-radius: 15px 15px 0 0;
+}
+
+.dl-toolbar .buttons {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
 /* ---------- Detail ---------- */
 
 .detail-top {
@@ -890,9 +911,6 @@ button:disabled {
   color: var(--text-secondary);
   font-weight: 500;
   font-size: 0.74rem;
-  position: sticky;
-  top: 0;
-  background: rgba(15, 23, 42, 0.92);
 }
 
 .dl-table td.path {

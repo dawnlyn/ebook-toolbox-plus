@@ -125,6 +125,7 @@ export interface DownloadRecord {
   status: DownloadStatus;
   bytes_done: number;
   bytes_total: number;
+  bytes_per_second?: number;
   error: string;
   created_at: string;
   finished_at: string;
@@ -189,4 +190,10 @@ export function formatBytes(value: number): string {
 export function formatStamp(raw: string): string {
   if (!raw) return '—';
   return raw.replace('T', ' ');
+}
+
+export function formatSpeed(record: DownloadRecord): string {
+  if (record.status !== 'downloading') return '—';
+  const rate = Number(record.bytes_per_second ?? 0);
+  return rate > 0 ? `${formatBytes(rate)}/s` : '—';
 }
