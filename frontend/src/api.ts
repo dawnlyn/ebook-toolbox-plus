@@ -158,8 +158,12 @@ export async function clearDownloads(): Promise<ZlibEnvelope> {
   return zlibRequest('/api/zlib/downloads/clear', {}, { method: 'POST' });
 }
 
-export async function retryDownloads(): Promise<ZlibEnvelope> {
-  return zlibRequest('/api/zlib/downloads/retry', {}, { method: 'POST' });
+export async function retryDownloads(id?: number): Promise<ZlibEnvelope> {
+  return zlibRequest('/api/zlib/downloads/retry', {}, { method: 'POST', body: JSON.stringify(id ? { id } : {}) });
+}
+
+export async function stopDownloads(id?: number): Promise<ZlibEnvelope> {
+  return zlibRequest('/api/zlib/downloads/stop', {}, { method: 'POST', body: JSON.stringify(id ? { id } : {}) });
 }
 
 export const STATUS_LABELS: Record<DownloadStatus, string> = {

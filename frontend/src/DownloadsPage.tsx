@@ -8,10 +8,12 @@ import {
   progressPercent,
   retryDownloads,
   STATUS_LABELS,
+  stopDownloads,
 } from './api';
 import type { DownloadList, DownloadRecord } from './api';
 
 const POLL_MS = 1000;
+const LIVE_STATUSES = new Set(['queued', 'downloading']);
 
 interface Props {
   logged: boolean;
@@ -94,6 +96,41 @@ export default function DownloadsPage({ logged, active }: Props) {
     }
   };
 
+  const stopAll = async () => {
+    setBusy(true);
+    try {
+      const payload = await stopDownloads();
+      if (payload.ok) {
+        setStatus(`已停止 ${Number(payload.stopped ?? 0)} 项下载，未保留进度。`);
+      } else {
+        setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '停止失败'}`);
+      }
+      await load();
+    } catch (error) {
+      setStatus(`停止请求失败：${String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const actOn = async (record: DownloadRecord) => {
+    const live = LIVE_STATUSES.has(record.status);
+    setBusy(true);
+    try {
+      const payload = live ? await stopDownloads(record.id) : await retryDownloads(record.id);
+      if (payload.ok) {
+        setStatus(live ? `已停止编号 ${record.id}，未保留进度。` : `已重新入队编号 ${record.id}。`);
+      } else {
+        setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? (live ? '停止失败' : '重试失败')}`);
+      }
+      await load();
+    } catch (error) {
+      setStatus(`请求失败：${String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section className="glass-panel" style={{ padding: '1.4rem' }}>
       <div className="dl-toolbar">
@@ -101,6 +138,9 @@ export default function DownloadsPage({ logged, active }: Props) {
         <div className="buttons">
           <button type="button" onClick={() => void load()} disabled={busy}>
             刷新
+          </button>
+          <button type="button" onClick={() => void stopAll()} disabled={busy || running === 0}>
+            {running ? `停止下载（${running}）` : '停止下载'}
           </button>
           <button type="button" onClick={() => void retry()} disabled={busy || failed === 0}>
             {failed ? `重新下载失败项（${failed}）` : '重新下载失败项'}
@@ -130,6 +170,7 @@ export default function DownloadsPage({ logged, active }: Props) {
               <th>进度</th>
               <th>速度</th>
               <th>时间</th>
+              <th>操作</th>
             </tr>
           </thead>
           <tbody>
@@ -156,6 +197,20 @@ export default function DownloadsPage({ logged, active }: Props) {
                 <td style={{ whiteSpace: 'nowrap' }}>{formatSpeed(record)}</td>
                 <td title={record.finished_at ? `完成于 ${formatStamp(record.finished_at)}` : undefined}>
                   {formatStamp(record.created_at)}
+                </td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  {LIVE_STATUSES.has(record.status) || record.status === 'failed' ? (
+                    <button
+                      type="button"
+                      style={{ padding: '0.2rem 0.5rem', fontSize: '0.72rem' }}
+                      disabled={busy}
+                      onClick={() => void actOn(record)}
+                    >
+                      {LIVE_STATUSES.has(record.status) ? '停止下载' : '重试'}
+                    </button>
+                  ) : (
+                    <span style={{ color: 'var(--text-secondary)' }}>—</span>
+                  )}
                 </td>
               </tr>
             ))}
