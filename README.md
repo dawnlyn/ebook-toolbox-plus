@@ -160,6 +160,24 @@
      鲁迅全集 [朝花夕拾\_野草...].epub
   ```
 
+- `fix_image_epub.py`：修复纯图片 EPUB 的固定盒子版式
+
+  Epubor Ultimate 一类工具从 Kindle（KFX/TopReader）转出的扫描书，会把每页钉成
+  `img.singlePage { position:absolute; width:800px; height:1123px }`，整包没有一条分页规则。
+  这类文件在 Kindle 自家渲染器里正常，在按自身视口分页的阅读器（如 SumatraPDF）里
+  图片不缩放且跨页显示。本脚本向命中的样式表追加覆盖规则
+  （`position:static`、`width:100%`、`height:auto`、`page-break-after:always`），
+  并去掉 HTML 上与真实像素不符的 `width`/`height` 属性；其余条目按原字节复制，
+  `mimetype` 仍是首个且不压缩的条目。
+
+  - 输出写到同目录的新文件（后缀 `.fixed.epub`），原文件不改动
+  - 只处理样式表里带固定像素图片盒子的书，普通文字 EPUB 跳过
+  - 已存在同名 `.fixed.epub` 时跳过；处理记录写入目录下的 `fix_image_epub_log.log`
+
+  ```bash
+  python fix_image_epub.py --target-dir "K:\Downloads" --recursive
+  ```
+
 - `pull_md_images_to_local.py`：将 Markdown 中的远程图片下载到本地并改写链接
 
 - `doc2md.py`：将目录中的 `.doc/.docx` 合并为单个 Markdown
@@ -174,6 +192,7 @@ python clean_booknames.py --directory "J:\电子书\2024年"
 python pull_md_images_to_local.py --md-file "D:\notes\article.md"
 python doc2md.py --input-dir "G:\Download\创作"
 python rename_epub_with_catalog.py --target-dir "J:\zlibrary" "K:\ebooks"
+python fix_image_epub.py --target-dir "K:\Downloads"
 ```
 
 ## 书单素材

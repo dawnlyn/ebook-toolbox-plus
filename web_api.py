@@ -338,6 +338,15 @@ def get_scripts():
                 {"key": "skip_index_update", "label": "不更新索引", "type": "checkbox", "default": "false", "tooltip": "勾选后跳过文件索引的刷新检查，直接使用已有索引。适用于索引已是最新的情况，可节省等待时间。"},
                 {"key": "output_dir", "label": "输出目录", "default": "J:\\2024年豆瓣读书榜单", "tooltip": "最终电子书的保存和合并输出位置。"},
             ]
+        },
+        {
+            "id": "fix_image_epub",
+            "name": "纯图片 EPUB 版式修复",
+            "description": "修复 Epubor/KFX 转出的扫描页 EPUB：固定 800px 盒子与绝对定位导致图片不缩放、跨页显示。追加覆盖样式并去掉错误的宽高属性，输出 .fixed.epub 新文件，原文件不改动。",
+            "params": [
+                {"key": "target_dir", "label": "EPUB 所在目录", "default": "K:\\Downloads", "tooltip": "扫描该目录下的 .epub 文件。只处理样式表里带 img.singlePage 固定像素盒子的书，普通文字 EPUB 会自动跳过。"},
+                {"key": "recursive", "label": "包含子目录", "type": "checkbox", "default": "false", "tooltip": "勾选后连同子目录一起扫描。已存在同名 .fixed.epub 的文件会被跳过。"},
+            ]
         }
     ]
 
@@ -751,6 +760,26 @@ async def run_script_websocket(websocket: WebSocket, script_id: str):
                 except Exception as e:
                     print(f"发生异常: {{e}}")
             """)
+    elif script_id == "fix_image_epub":
+        target_dir = params.get("target_dir", "").replace("\\", "\\\\")
+        recursive = params.get("recursive", "false") == "true"
+        if not target_dir:
+            await websocket.send_text("错误：请填写 EPUB 所在目录(target_dir)！\n")
+            await websocket.close()
+            return
+
+        script_code = preamble + dedent(f"""\
+            from pathlib import Path
+            from fix_image_epub import fix_image_epubs
+
+            target_dir = r"{target_dir}"
+
+            print("开始执行: 纯图片 EPUB 版式修复...")
+            try:
+                fix_image_epubs(target_dirs=[Path(target_dir)], recursive={recursive})
+            except Exception as e:
+                print(f"发生异常: {{e}}")
+        """)
     else:
         await websocket.send_text("未知的脚本运行请求")
         await websocket.close()
