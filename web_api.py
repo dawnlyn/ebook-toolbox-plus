@@ -574,6 +574,13 @@ async def zlib_downloads_clear(request: Request, payload: dict = None):
     return {"ok": True, **result}
 
 
+@app.get("/api/zlib/local-downloads")
+async def zlib_local_downloads(request: Request):
+    """本机自己下完且文件仍在磁盘上的书籍 token，用于标记「已本地下载」。"""
+    tokens = _download_manager(request).local_tokens()
+    return {"ok": True, "tokens": sorted(tokens)}
+
+
 @app.post("/api/zlib/downloads/retry")
 async def zlib_downloads_retry(request: Request, payload: dict = None):
     record_id = (payload or {}).get("id")

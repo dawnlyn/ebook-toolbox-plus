@@ -24,6 +24,14 @@ QUOTA_CACHE_SECONDS = 60.0
 RATE_WINDOW_SECONDS = 0.5
 
 
+def book_token(raw) -> str:
+    """Take the 10-character book token out of a ``/book/<token>/...`` address."""
+    value = str(raw or "").strip()
+    if "/book/" not in value:
+        return ""
+    return value.split("/book/")[1].split("/")[0].split("?")[0]
+
+
 def posix_path(value) -> str:
     return str(value).replace("\\", "/")
 
@@ -226,7 +234,7 @@ class DownloadManager:
             # 入队时没带书籍页链接，无法定位元信息；不改动记录，等重新入队
             return "skipped"
 
-        token = book_url.split("/book/")[1].split("/")[0].split("?")[0]
+        token = book_token(book_url)
         if not token:
             return "skipped"
 
@@ -392,6 +400,20 @@ class DownloadManager:
             return
         remaining = int(cached.get("daily_remaining") or 0) - 1
         self._quota = (stamp, {**cached, "daily_remaining": max(0, remaining)})
+
+    def local_tokens(self) -> set[str]:
+        """Book tokens we finished downloading ourselves and whose file is still on disk."""
+        found = set()
+        for row in store.fetch_downloads(self.db_path):
+            if row["status"] not in store.COMPLETED_STATUSES:
+                continue
+            path_text = row.get("path") or ""
+            if not path_text or not Path(path_text).exists():
+                continue
+            token = book_token(row.get("book_url") or "")
+            if token:
+                found.add(token)
+        return found
 
     async def snapshot(self) -> dict:
         records = store.fetch_downloads(self.db_path)

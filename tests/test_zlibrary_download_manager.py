@@ -774,5 +774,47 @@ class FixNamesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.meta_peak, 2)
 
 
+class LocalTokenTests(unittest.TestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp.cleanup)
+        self.root = Path(self._temp.name)
+        self.books = self.root / "books"
+        self.books.mkdir()
+        self.tool = manager.DownloadManager(lambda domain: _resolved(FakeClient(self.books)), db_path=self.root / "dl.sqlite3")
+
+    def seed(self, name, status, book_url, on_disk=True):
+        path = self.books / name
+        if on_disk:
+            path.write_bytes(b"data")
+        record_id = store.insert_download(self.tool.db_path, name=name, status=status, created_at="2026-12-07T01:00:00")
+        store.update_download(self.tool.db_path, record_id, path=str(path).replace("\\", "/"), book_url=book_url)
+        return record_id
+
+    def test_book_token_helper(self):
+        self.assertEqual(manager.book_token("https://z-library.sk/book/OzE23DglqX/some-title.html"), "OzE23DglqX")
+        self.assertEqual(manager.book_token("https://z-library.sk/book/OzE23DglqX/?x=1"), "OzE23DglqX")
+        self.assertEqual(manager.book_token("https://z-library.sk/users/downloads"), "")
+        self.assertEqual(manager.book_token(None), "")
+
+    def test_finished_records_with_files_count(self):
+        self.seed("done.epub", "done", "https://z-library.sk/book/TOKENAAAA/x.html")
+        self.seed("reused.pdf", "reused", "https://z-library.sk/book/TOKENBBBB/y.html")
+        self.assertEqual(self.tool.local_tokens(), {"TOKENAAAA", "TOKENBBBB"})
+
+    def test_missing_file_is_not_reported(self):
+        self.seed("gone.epub", "done", "https://z-library.sk/book/TOKENCCCC/x.html", on_disk=False)
+        self.assertEqual(self.tool.local_tokens(), set())
+
+    def test_failed_and_running_records_are_excluded(self):
+        self.seed("bad.epub", "failed", "https://z-library.sk/book/TOKENDDDD/x.html")
+        self.seed("live.epub", "downloading", "https://z-library.sk/book/TOKENEEEE/x.html")
+        self.assertEqual(self.tool.local_tokens(), set())
+
+    def test_records_without_a_book_link_cannot_be_matched(self):
+        self.seed("legacy.epub", "done", "")
+        self.assertEqual(self.tool.local_tokens(), set())
+
+
 if __name__ == "__main__":
     unittest.main()
