@@ -34,7 +34,7 @@ import zlibrary_diamwall as diamwall
 WAF_RETRY_STATUSES = (503,)
 BROWSER_STATUSES = (513, 517)
 CHUNK_SIZE = 1 << 16
-PROBE_RANGE = "bytes=0-0"
+RANGE_HEAD_WINDOW = 1 << 20
 
 
 def build_proxies(proxies) -> dict | None:
@@ -255,51 +255,79 @@ class CurlTransport:
             "transport": self.name,
         }
 
-    async def _fetch_ranged(self, session, url: str, dest: Path, host: str, timeout, threads: int, on_progress) -> dict:
-        """Assemble ``dest`` from ``threads`` byte ranges fetched concurrently.
+    async def _fetch_head(self, session, url: str, host: str, timeout) -> tuple[bytes, int, dict]:
+        """Fetch the first real byte window; its ``Content-Range`` carries the whole size.
 
-        The 1-byte probe supplies the file size and proves the server honours Range:
-        an answer of 200 means the header was ignored, and writing that body at several
-        offsets would produce a corrupt file, so it is rejected instead.
+        The window is requested the way a download manager does — a genuine span such as
+        ``bytes=0-1048575``. A degenerate ``bytes=0-0`` probe is what this site's front
+        layer answers with HTTP 416, so the head doubles as the start of the file.
         """
-        probe = await self._open(session, url, host, {"Range": PROBE_RANGE}, timeout)
+        window = int(RANGE_HEAD_WINDOW)
+        response = await self._open(session, url, host, {"Range": "bytes=0-%d" % (window - 1)}, timeout)
         try:
-            status = getattr(probe, "status_code", None)
+            status = getattr(response, "status_code", None)
             self.last_status = status
-            headers = getattr(probe, "headers", None) or {}
-            content_type = headers_get(headers, "content-type")
-            suggested = content_disposition_filename(headers)
+            headers = getattr(response, "headers", None) or {}
             span = headers_get(headers, "content-range")
             total = content_range_total(span)
             if status != 206 or total <= 0:
                 raise ParseFailed(
-                    "下载入口不支持分块请求（HTTP %s，Content-Range=%r）: %s" % (status, span, url),
+                    "下载入口不支持分块请求（HTTP %s，Content-Range=%r，最终地址 %s）: %s"
+                    % (status, span, response_url(response), url),
                     http_status=status,
                 )
-            await _read_text(probe)
-        except BaseException:
-            await _close(probe)
-            raise
-        await _close(probe)
+            body = bytearray()
+            async for chunk in response.aiter_content(chunk_size=CHUNK_SIZE):
+                body += chunk
+                if len(body) > min(window, total):
+                    raise ParseFailed(
+                        "首段收到了超过请求区间的数据（%d 字节）: %s" % (len(body), url), http_status=status
+                    )
+            expected = min(window, total)
+            if len(body) != expected:
+                raise ParseFailed(
+                    "首段只收到 %d 字节，请求区间为 %d: %s" % (len(body), expected, url), http_status=status
+                )
+            return bytes(body), total, headers
+        finally:
+            await _close(response)
+
+    async def _fetch_ranged(self, session, url: str, dest: Path, host: str, timeout, threads: int, on_progress) -> dict:
+        """Assemble ``dest`` from ``threads`` byte ranges fetched concurrently.
+
+        A 200 answer to the head means the server ignored ``Range``; writing that body at
+        several offsets would produce a corrupt file, so the download is rejected instead.
+        Bytes the head already delivered are never requested again.
+        """
+        head, total, headers = await self._fetch_head(session, url, host, timeout)
+        content_type = headers_get(headers, "content-type")
+        suggested = content_disposition_filename(headers)
 
         if not suffix_of(dest.name):
             guess = suffix_of(suggested) or extension_for_content_type(content_type)
             if guess:
                 dest = dest.with_name(dest.name + guess)
 
-        parts = plan_ranges(total, threads)
         temp = dest.with_name(dest.name + ".part")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        state = {"done": 0}
+        state = {"done": len(head)}
         try:
             with temp.open("wb") as handle:
                 handle.truncate(total)
-                tasks = [
-                    asyncio.create_task(
-                        self._fetch_part(session, url, host, handle, start, end, timeout, state, total, on_progress)
+                handle.seek(0)
+                handle.write(head)
+                if on_progress:
+                    on_progress(state["done"], total)
+                tasks = []
+                for start, end in plan_ranges(total, threads):
+                    begin = max(start, len(head))
+                    if begin > end:
+                        continue
+                    tasks.append(
+                        asyncio.create_task(
+                            self._fetch_part(session, url, host, handle, begin, end, timeout, state, total, on_progress)
+                        )
                     )
-                    for start, end in parts
-                ]
                 try:
                     await asyncio.gather(*tasks)
                 except BaseException:
@@ -330,7 +358,11 @@ class CurlTransport:
             status = getattr(response, "status_code", None)
             self.last_status = status
             if status != 206:
-                raise ParseFailed("分块 %d-%d 收到 HTTP %s: %s" % (start, end, status, url), http_status=status)
+                raise ParseFailed(
+                    "分块 %d-%d 收到 HTTP %s（最终地址 %s）: %s"
+                    % (start, end, status, response_url(response), url),
+                    http_status=status,
+                )
 
             position = start
             async for chunk in response.aiter_content(chunk_size=CHUNK_SIZE):
@@ -357,6 +389,11 @@ def headers_get(headers, name: str) -> str:
         return headers.get(name) or ""
     except Exception:
         return ""
+
+
+def response_url(response) -> str:
+    """The address actually served, redirects included — i.e. who answered this request."""
+    return str(getattr(response, "url", "") or "")
 
 
 async def _read_text(response) -> str:

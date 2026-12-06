@@ -452,10 +452,13 @@ class RangeSession:
         if span is None or self.mode == "ignore":
             return Streamed(200, _slices(self.payload, self.chunk), {"content-length": str(len(self.payload))})
         start, end = (int(part) for part in span.split("=", 1)[1].split("-"))
-        if self.mode == "short":
-            end -= 1
-        if self.mode == "extra":
-            end += 3
+        if self.mode in ("short", "extra"):
+            end += -1 if self.mode == "short" else 3
+        else:
+            end = min(end, len(self.payload) - 1)
+        if start > len(self.payload) - 1:
+            headers = {"content-range": "bytes */%d" % len(self.payload), "content-length": "5"}
+            return Streamed(416, [b"Range"], headers)
         body = self.payload[start : end + 1]
         headers = {
             "content-length": str(len(body)),
@@ -485,6 +488,13 @@ class RangePlanTests(unittest.TestCase):
 
 
 class RangedDownloadTests(unittest.TestCase):
+    def setUp(self):
+        self.window = tr.RANGE_HEAD_WINDOW
+        self.addCleanup(setattr, tr, "RANGE_HEAD_WINDOW", self.window)
+
+    def use_window(self, size: int):
+        tr.RANGE_HEAD_WINDOW = size
+
     def run_binary(self, session, target, **kwargs):
         transport = tr.CurlTransport(session_factory=lambda: session)
         try:
@@ -495,6 +505,7 @@ class RangedDownloadTests(unittest.TestCase):
     def test_file_is_assembled_from_parallel_ranges(self):
         payload = bytes(range(256)) * 5 + b"tail"
         session = RangeSession(payload)
+        self.use_window(100)
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir) / "book.epub"
             outcome = self.run_binary(session, target, threads=6)
@@ -503,15 +514,39 @@ class RangedDownloadTests(unittest.TestCase):
             self.assertEqual(outcome["total"], len(payload))
             self.assertEqual(list(Path(temp_dir).iterdir()), [target])
 
-    def test_probe_precedes_the_spans(self):
-        payload = b"z" * 50
+    def test_head_window_is_a_real_span_and_precedes_the_rest(self):
+        payload = b"z" * 500
         session = RangeSession(payload)
+        self.use_window(8)
         with tempfile.TemporaryDirectory() as temp_dir:
             self.run_binary(session, Path(temp_dir) / "book.epub", threads=5)
-        self.assertEqual(session.requests[0], "bytes=0-0")
-        covers = [(int(a), int(b)) for span in session.requests[1:] for a, b in [span.split("=", 1)[1].split("-")]]
-        self.assertEqual(sum(b - a + 1 for a, b in covers), len(payload))
+        self.assertEqual(session.requests[0], "bytes=0-7")
+        spans = [span for span in session.requests[1:]]
+        covers = [(int(a), int(b)) for span in spans for a, b in [span.split("=", 1)[1].split("-")]]
         self.assertEqual(sorted(covers), covers)
+        self.assertEqual(sum(b - a + 1 for a, b in covers) + 8, len(payload))
+
+    def test_head_bytes_are_never_requested_twice(self):
+        payload = b"a" * 400
+        session = RangeSession(payload)
+        self.use_window(100)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            self.run_binary(session, Path(temp_dir) / "book.epub", threads=4)
+        starts = [int(span.split("=", 1)[1].split("-")[0]) for span in session.requests[1:]]
+        self.assertTrue(starts)
+        self.assertTrue(all(start >= 100 for start in starts), session.requests)
+        self.assertEqual(len(session.requests), 4)
+
+    def test_a_file_inside_the_head_window_needs_one_request(self):
+        payload = b"small" * 20
+        session = RangeSession(payload)
+        self.use_window(1000)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "book.epub"
+            outcome = self.run_binary(session, target, threads=16)
+            self.assertEqual(target.read_bytes(), payload)
+        self.assertEqual(session.requests, ["bytes=0-999"])
+        self.assertEqual(outcome["bytes"], len(payload))
 
     def test_server_ignoring_range_is_rejected(self):
         session = RangeSession(b"0123456789", mode="ignore")
@@ -522,8 +557,17 @@ class RangedDownloadTests(unittest.TestCase):
             self.assertFalse(target.exists())
             self.assertEqual(list(Path(temp_dir).iterdir()), [])
 
-    def test_truncated_span_leaves_no_file(self):
-        session = RangeSession(b"0123456789" * 4, mode="short")
+    def test_degenerate_zero_length_range_is_not_sent(self):
+        session = RangeSession(b"0123456789" * 40)
+        self.use_window(64)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            self.run_binary(session, Path(temp_dir) / "book.epub", threads=3)
+        self.assertNotIn("bytes=0-0", session.requests)
+
+    def test_truncated_head_leaves_no_file(self):
+        payload = b"0123456789" * 40
+        session = RangeSession(payload, mode="short")
+        self.use_window(64)
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir) / "book.epub"
             with self.assertRaises(ParseFailed):
@@ -531,19 +575,45 @@ class RangedDownloadTests(unittest.TestCase):
             self.assertEqual(list(Path(temp_dir).iterdir()), [])
 
     def test_overlong_span_leaves_no_file(self):
-        session = RangeSession(b"0123456789" * 4, mode="extra")
+        payload = b"0123456789" * 40
+        session = RangeSession(payload, mode="extra")
+        self.use_window(64)
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir) / "book.epub"
             with self.assertRaises(ParseFailed):
                 self.run_binary(session, target, threads=3)
             self.assertEqual(list(Path(temp_dir).iterdir()), [])
 
+    def test_truncated_span_leaves_no_file(self):
+        payload = b"0123456789" * 40
+
+        class ShortLaterSpan(RangeSession):
+            async def get(self, url, **kwargs):
+                response = await super().get(url, **kwargs)
+                if len(self.requests) > 1:
+                    body = b"".join(response._chunks)[:-1]
+                    response._chunks = _slices(body, self.chunk)
+                    response.headers["content-length"] = str(len(body))
+                return response
+
+        session = ShortLaterSpan(payload)
+        self.use_window(20)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "book.epub"
+            with self.assertRaises(ParseFailed):
+                self.run_binary(session, target, threads=5)
+            self.assertEqual(list(Path(temp_dir).iterdir()), [])
+
     def test_progress_counts_every_thread_together(self):
         payload = b"a" * 400
         session = RangeSession(payload)
+        self.use_window(50)
         seen = []
         with tempfile.TemporaryDirectory() as temp_dir:
-            self.run_binary(session, Path(temp_dir) / "book.epub", threads=8, on_progress=lambda done, total: seen.append(done))
+            self.run_binary(
+                session, Path(temp_dir) / "book.epub", threads=8, on_progress=lambda done, total: seen.append(done)
+            )
+        self.assertEqual(seen[0], 50)
         self.assertEqual(seen[-1], 400)
         self.assertEqual(seen, sorted(seen))
         self.assertEqual(seen.count(400), 1)
@@ -559,7 +629,7 @@ class RangedDownloadTests(unittest.TestCase):
         self.assertEqual(session.requests, [None])
 
     def test_suffix_still_comes_from_the_response_headers(self):
-        payload = b"%PDF-1.4" + b"0" * 40
+        payload = b"%PDF-1.4" + b"0" * 400
 
         class DispositionSession(RangeSession):
             async def get(self, url, **kwargs):
@@ -567,15 +637,16 @@ class RangedDownloadTests(unittest.TestCase):
                 response.headers["content-disposition"] = 'attachment; filename="inner.pdf"'
                 return response
 
+        self.use_window(64)
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir) / "book"
             outcome = self.run_binary(DispositionSession(payload), target, threads=3)
         self.assertEqual(Path(outcome["path"]).name, "book.pdf")
 
-
     def test_the_composite_transport_forwards_the_thread_count(self):
-        payload = b"q" * 120
+        payload = b"q" * 500
         session = RangeSession(payload)
+        self.use_window(100)
         transport = tr.Transport(proxies=None, session_factory=lambda: session)
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir) / "book.epub"
@@ -583,8 +654,8 @@ class RangedDownloadTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), payload)
             self.assertEqual(outcome["total"], len(payload))
         asyncio.run(transport.close())
-        self.assertEqual(session.requests[0], "bytes=0-0")
-        self.assertEqual(len(session.requests), 6)
+        self.assertEqual(session.requests[0], "bytes=0-99")
+        self.assertEqual(len(session.requests), 5)
 
     def test_the_composite_transport_keeps_single_stream_default(self):
         payload = b"z" * 60
