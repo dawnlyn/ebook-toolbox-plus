@@ -298,7 +298,9 @@ class CurlTransport:
 
                 tasks = [
                     asyncio.create_task(
-                        self._fetch_part(session, final, host, handle, start, end, timeout, state, total, on_progress)
+                        self._fetch_part(
+                            session, final, urlparse(final).netloc, handle, start, end, timeout, state, total, on_progress
+                        )
                     )
                     for start, end in parts[1:]
                 ]
