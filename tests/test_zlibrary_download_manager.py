@@ -1,7 +1,9 @@
 import asyncio
+import sqlite3
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 import zlibrary_download_manager as manager
@@ -10,19 +12,37 @@ from zlibrary_async_const import ZlibConfigError
 
 
 class FakeClient:
-    def __init__(self, root, results=None, limits=None):
+    def __init__(self, root, results=None, limits=None, details=None):
         self.mirror = "https://z-library.sk"
         self.download_dir = Path(root)
         self.results = results or {}
         self.limits = limits if limits is not None else {"daily_remaining": 10}
+        self.details = details or {}
         self.calls = []
         self.inflight = 0
         self.peak = 0
         self.limit_calls = 0
+        self.meta_calls = 0
+        self.meta_peak = 0
 
     async def get_limits(self):
         self.limit_calls += 1
         return dict(self.limits)
+
+    async def get_by_id(self, book_id: str = "") -> dict:
+        self.meta_calls += 1
+        self.inflight += 1
+        self.meta_peak = max(self.meta_peak, self.inflight)
+        try:
+            await asyncio.sleep(0.01)
+            entry = self.details.get(book_id)
+            if entry == "boom":
+                raise RuntimeError("下载失败 HTTP 513")
+            if entry is None:
+                raise RuntimeError("没有该书籍")
+            return dict(entry)
+        finally:
+            self.inflight -= 1
 
     async def download_book(self, link, dest_dir=None, filename_hint="", on_progress=None):
         self.inflight += 1
@@ -112,6 +132,29 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(removed, 1)
         self.assertEqual([row["id"] for row in rows], [running])
         self.assertEqual(rows[0]["status"], "downloading")
+
+    def test_old_databases_gain_the_new_columns(self):
+        legacy = (
+            "CREATE TABLE downloads (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " name TEXT NOT NULL DEFAULT '', link TEXT NOT NULL DEFAULT '',"
+            " path TEXT NOT NULL DEFAULT '', domain TEXT NOT NULL DEFAULT '',"
+            " status TEXT NOT NULL DEFAULT 'queued', bytes_done INTEGER NOT NULL DEFAULT 0,"
+            " bytes_total INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',"
+            " created_at TEXT NOT NULL DEFAULT '', finished_at TEXT NOT NULL DEFAULT '')"
+        )
+        with closing(sqlite3.connect(self.db)) as conn:
+            conn.execute(legacy)
+            conn.execute("INSERT INTO downloads (name) VALUES ('旧记录')")
+            conn.commit()
+
+        store.insert_download(self.db, name="新记录", book_url="https://x/book/T1/y.html")
+        rows = store.fetch_downloads(self.db)
+
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["name"], "旧记录")
+        self.assertEqual(rows[0]["book_url"], "")
+        self.assertEqual(rows[0]["name_fixed"], "")
+        self.assertEqual(rows[1]["book_url"], "https://x/book/T1/y.html")
 
     def test_count_active(self):
         store.insert_download(self.db, name="a", status="queued")
@@ -549,6 +592,156 @@ class StopRetryTests(unittest.IsolatedAsyncioTestCase):
             await tool.retry_record(done_id)
         with self.assertRaises(ZlibConfigError):
             await tool.retry_record(99999)
+
+
+class FixNamesTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.root = Path(self._temp.name)
+        self.books = self.root / "books"
+        self.books.mkdir()
+        self.client = FakeClient(self.books)
+        self.tool = build_manager(self.root, self.client, limit=2)
+
+    def tearDown(self):
+        self._temp.cleanup()
+
+    def seed(self, name, book_url, status="done"):
+        path = self.books / name
+        path.write_bytes(b"body")
+        record_id = store.insert_download(
+            self.tool.db_path,
+            name=name.rsplit(".", 1)[0],
+            link="https://z-library.sk/dl/x",
+            path=str(path).replace("\\", "/"),
+            status=status,
+            book_url=book_url,
+        )
+        return record_id, path
+
+    async def test_enqueue_formats_the_name_and_keeps_the_book_reference(self):
+        await self.tool.enqueue([
+            {
+                "link": "https://z-library.sk/dl/a",
+                "filename_hint": "活着",
+                "authors": ["余华"],
+                "book_ref": "https://z-library.sk/book/T1/x.html",
+            }
+        ])
+        await self.tool.wait_all()
+        row = store.fetch_downloads(self.tool.db_path)[0]
+
+        self.assertEqual(row["name"], "活着 (余华)")
+        self.assertEqual(row["book_url"], "https://z-library.sk/book/T1/x.html")
+        self.assertTrue(row["path"].endswith("活着 (余华)"))
+
+    async def test_renames_to_title_with_author_and_remembers_it(self):
+        _, path = self.seed("植物知道地球的奥秘.epub", "https://z-library.sk/book/TOK1/x.html")
+        self.client.details["TOK1"] = {
+            "name": "植物知道地球的奥秘",
+            "authors": [{"author": "戴维·比尔林"}],
+        }
+
+        summary = await self.tool.fix_names()
+        rows = store.fetch_downloads(self.tool.db_path)
+
+        self.assertEqual(summary["renamed"], 1)
+        wanted = self.books / "植物知道地球的奥秘 (戴维·比尔林).epub"
+        self.assertTrue(wanted.exists())
+        self.assertFalse(path.exists())
+        self.assertEqual(rows[0]["name_fixed"], "ok")
+        self.assertEqual(rows[0]["name"], "植物知道地球的奥秘 (戴维·比尔林)")
+        self.assertTrue(rows[0]["path"].endswith("植物知道地球的奥秘 (戴维·比尔林).epub"))
+
+        # 已确认正确的行不再查询接口，避免 5xx 重试时重复请求
+        second = await self.tool.fix_names()
+        self.assertEqual(second["checked"], 0)
+        self.assertEqual(self.client.meta_calls, 1)
+
+    async def test_already_correct_rows_are_marked_without_renaming(self):
+        _, path = self.seed("活着 (余华).epub", "https://z-library.sk/book/TOK2/x.html")
+        self.client.details["TOK2"] = {"name": "活着", "authors": [{"author": "余华"}]}
+
+        summary = await self.tool.fix_names()
+        rows = store.fetch_downloads(self.tool.db_path)
+
+        self.assertEqual(summary["already"], 1)
+        self.assertTrue(path.exists())
+        self.assertEqual(rows[0]["name_fixed"], "ok")
+
+    async def test_lookup_failure_is_retried_on_the_next_click(self):
+        _, path = self.seed("旧名.epub", "https://z-library.sk/book/TOK3/x.html")
+        self.client.details["TOK3"] = "boom"
+
+        summary = await self.tool.fix_names()
+        rows = store.fetch_downloads(self.tool.db_path)
+
+        self.assertEqual(summary["failed"], 1)
+        self.assertEqual(rows[0]["name_fixed"], "failed")
+        self.assertIn("513", rows[0]["error"])
+        self.assertTrue(path.exists())
+
+        self.client.details["TOK3"] = {"name": "活着", "authors": [{"author": "余华"}]}
+        second = await self.tool.fix_names()
+
+        self.assertEqual(second["renamed"], 1)
+        self.assertEqual(self.client.meta_calls, 2)
+        self.assertTrue((self.books / "活着 (余华).epub").exists())
+
+    async def test_rows_without_a_book_reference_are_skipped(self):
+        _, path = self.seed("旧名.epub", "")
+
+        summary = await self.tool.fix_names()
+        rows = store.fetch_downloads(self.tool.db_path)
+
+        self.assertEqual(summary["skipped"], 1)
+        self.assertEqual(self.client.meta_calls, 0)
+        self.assertEqual(rows[0]["name_fixed"], "")
+        self.assertTrue(path.exists())
+
+    async def test_rename_refuses_to_overwrite_an_existing_file(self):
+        _, path = self.seed("旧名.epub", "https://z-library.sk/book/TOK4/x.html")
+        (self.books / "活着 (余华).epub").write_bytes(b"someone else")
+        self.client.details["TOK4"] = {"name": "活着", "authors": [{"author": "余华"}]}
+
+        summary = await self.tool.fix_names()
+        rows = store.fetch_downloads(self.tool.db_path)
+
+        self.assertEqual(summary["failed"], 1)
+        self.assertIn("已存在", rows[0]["error"])
+        self.assertTrue(path.exists())
+        self.assertEqual((self.books / "活着 (余华).epub").read_bytes(), b"someone else")
+
+    async def test_missing_local_file_is_reported(self):
+        self.seed("将被删除.epub", "https://z-library.sk/book/TOK5/x.html")
+        (self.books / "将被删除.epub").unlink()
+        self.client.details["TOK5"] = {"name": "活着", "authors": [{"author": "余华"}]}
+
+        summary = await self.tool.fix_names()
+        rows = store.fetch_downloads(self.tool.db_path)
+
+        self.assertEqual(summary["failed"], 1)
+        self.assertIn("不在记录的路径", rows[0]["error"])
+
+    async def test_unfinished_rows_are_not_considered(self):
+        for status in ("queued", "downloading", "failed"):
+            store.insert_download(self.tool.db_path, name="x", status=status, book_url="https://x/book/T/x.html")
+
+        summary = await self.tool.fix_names()
+
+        self.assertEqual(summary["checked"], 0)
+        self.assertEqual(self.client.meta_calls, 0)
+
+    async def test_metadata_queries_share_the_download_gate(self):
+        self.client.limits = {"daily_remaining": 10}
+        self.client.details = {f"T{i}": {"name": f"书{i}", "authors": []} for i in range(8)}
+        for i in range(8):
+            self.seed(f"old{i}.epub", f"https://z-library.sk/book/T{i}/x.html")
+
+        summary = await self.tool.fix_names()
+
+        self.assertEqual(summary["renamed"], 8)
+        self.assertEqual(self.client.meta_peak, 2)
 
 
 if __name__ == "__main__":

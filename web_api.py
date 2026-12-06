@@ -592,6 +592,15 @@ async def zlib_downloads_stop(request: Request, payload: dict = None):
     return {"ok": True, **result}
 
 
+@app.post("/api/zlib/downloads/fix-names")
+async def zlib_downloads_fix_names(request: Request):
+    try:
+        result = await _download_manager(request).fix_names()
+    except Exception as exc:
+        return zlib_failure(exc)
+    return {"ok": True, **result}
+
+
 def _book_token(href: str) -> str:
     """Take the canonical 10-char book token out of any /book/<token>/ url."""
     if "/book/" not in (href or ""):

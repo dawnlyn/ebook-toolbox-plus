@@ -29,10 +29,18 @@ _COLUMNS = (
     "error",
     "created_at",
     "finished_at",
+    "book_url",
+    "name_fixed",
 )
 
 # 数字列必须有数字默认值，否则未上报过进度的记录会存成空串
 _DEFAULTS = {"bytes_done": 0, "bytes_total": 0}
+
+# 旧库缺少的列按此补齐；名称与类型都来自本文件，不接受外部输入
+_ADDED_COLUMNS = (
+    ("book_url", "TEXT NOT NULL DEFAULT ''"),
+    ("name_fixed", "TEXT NOT NULL DEFAULT ''"),
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS downloads (
@@ -46,7 +54,9 @@ CREATE TABLE IF NOT EXISTS downloads (
     bytes_total INTEGER NOT NULL DEFAULT 0,
     error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT '',
-    finished_at TEXT NOT NULL DEFAULT ''
+    finished_at TEXT NOT NULL DEFAULT '',
+    book_url TEXT NOT NULL DEFAULT '',
+    name_fixed TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -60,6 +70,11 @@ def _connect(db_path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute(SCHEMA)
+    present = {row["name"] for row in conn.execute("PRAGMA table_info(downloads)")}
+    for name, declaration in _ADDED_COLUMNS:
+        if name not in present:
+            conn.execute(f"ALTER TABLE downloads ADD COLUMN {name} {declaration}")
+    conn.commit()
     return conn
 
 

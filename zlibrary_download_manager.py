@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 import zlibrary_download_store as store
 from env_config import clamp_concurrency
-from zlibrary_async_const import DOMAIN_CHOICES, ZlibConfigError
+from zlibrary_async_const import DOMAIN_CHOICES, ZlibConfigError, book_filename
 
 ALLOWED_DL_PREFIX = "/dl/"
 MAX_ERROR_LENGTH = 300
@@ -107,23 +107,28 @@ class DownloadManager:
         for entry in items:
             if isinstance(entry, dict):
                 link = str(entry.get("link") or "").strip()
-                hint = str(entry.get("filename_hint") or "").strip()
+                title = str(entry.get("filename_hint") or "").strip()
+                authors = entry.get("authors") or []
+                book_url = str(entry.get("book_ref") or "").strip()
             else:
                 link = str(entry or "").strip()
-                hint = ""
+                title, authors, book_url = "", [], ""
             if not link:
                 raise ZlibConfigError("下载入口不能为空")
 
+            # 记录里存最终命名（标题 (作者)），文件名修复与临时文件清理都按它比对
+            name = book_filename(title, authors) if (title or authors) else ""
             record_id = store.insert_download(
                 self.db_path,
-                name=hint,
+                name=name,
                 link=link,
                 domain=domain or "",
+                book_url=book_url,
                 status="queued",
                 created_at=_stamp(),
             )
             created.append(record_id)
-            self._spawn(record_id, link, hint, subdir, domain)
+            self._spawn(record_id, link, name, subdir, domain)
         return created
 
     def _spawn(self, record_id: int, link: str, hint: str, subdir: str, domain) -> None:
@@ -193,6 +198,89 @@ class DownloadManager:
         if targets:
             await asyncio.gather(*targets, return_exceptions=True)
         return {"stopped": len(ids), "ids": ids}
+
+    async def fix_names(self) -> dict:
+        """Rename finished downloads to ``标题 (作者)`` using the site's metadata.
+
+        Rows already recorded as correct are skipped outright, so a run that hits
+        5xx can simply be clicked again without re-querying the good ones. The
+        metadata queries share the download concurrency gate.
+        """
+        rows = [
+            row
+            for row in store.fetch_downloads(self.db_path)
+            if row["status"] in ("done", "reused") and row.get("name_fixed") != "ok"
+        ]
+        summary = {"checked": len(rows), "renamed": 0, "already": 0, "failed": 0, "skipped": 0}
+        if not rows:
+            return summary
+
+        for outcome in await asyncio.gather(*[self._fix_one(row) for row in rows]):
+            summary[outcome] += 1
+        return summary
+
+    async def _fix_one(self, row: dict) -> str:
+        path_text = row.get("path") or ""
+        book_url = row.get("book_url") or ""
+        if not path_text or "/book/" not in book_url:
+            # 入队时没带书籍页链接，无法定位元信息；不改动记录，等重新入队
+            return "skipped"
+
+        token = book_url.split("/book/")[1].split("/")[0].split("?")[0]
+        if not token:
+            return "skipped"
+
+        async with self._semaphore:
+            try:
+                client = await self._resolve_client(row.get("domain") or None)
+                detail = await client.get_by_id(token)
+            except Exception as exc:
+                self._mark_name(row["id"], "failed", self._brief(exc))
+                return "failed"
+
+        title = str(detail.get("name") or "").strip()
+        if not title:
+            self._mark_name(row["id"], "failed", "元信息里没有标题")
+            return "failed"
+
+        wanted = book_filename(title, detail.get("authors"))
+        source = Path(path_text)
+        if not source.exists():
+            self._mark_name(row["id"], "failed", "本地文件已不在记录的路径")
+            return "failed"
+        if source.stem == wanted:
+            self._mark_name(row["id"], "ok", "", name=wanted)
+            return "already"
+
+        target = source.with_name(wanted + source.suffix)
+        if target.exists():
+            self._mark_name(row["id"], "failed", f"目标文件名已存在：{target.name}")
+            return "failed"
+        try:
+            source.replace(target)
+        except OSError as exc:
+            self._mark_name(row["id"], "failed", f"重命名失败：{exc}")
+            return "failed"
+
+        store.update_download(
+            self.db_path,
+            row["id"],
+            name=wanted,
+            path=posix_path(target),
+            name_fixed="ok",
+            error="",
+        )
+        return "renamed"
+
+    @staticmethod
+    def _brief(exc) -> str:
+        return str(getattr(exc, "message", None) or exc)[:MAX_ERROR_LENGTH]
+
+    def _mark_name(self, record_id: int, state: str, error: str, name: str = "") -> None:
+        fields = {"name_fixed": state, "error": error}
+        if name:
+            fields["name"] = name
+        store.update_download(self.db_path, record_id, **fields)
 
     @staticmethod
     def _drop_temp_file(row: dict, base) -> None:
