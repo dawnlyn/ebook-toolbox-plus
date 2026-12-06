@@ -783,6 +783,17 @@ button:disabled {
   white-space: nowrap;
 }
 
+.top-bar .quota {
+  margin: 0;
+  gap: 0.45rem;
+}
+
+.top-bar .quota .bar {
+  flex: none;
+  width: 110px;
+  height: 7px;
+}
+
 /* ---------- Detail ---------- */
 
 .detail-top {

@@ -10,13 +10,6 @@ interface Props {
   onOpenBook: (url: string) => void;
 }
 
-interface Limits {
-  daily_amount?: number;
-  daily_allowed?: number;
-  daily_remaining?: number;
-  source?: string;
-}
-
 function toLocalStamp(rawDate?: string, rawTime?: string): string {
   // History rows read "05.12.2026" plus "13:34"; render as 2026-12-05 13:34.
   const parts = String(rawDate ?? '').split('.');
@@ -29,7 +22,6 @@ const PAGE_SIZE = 50;
 
 export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
   const [rows, setRows] = useState<Book[]>([]);
-  const [limits, setLimits] = useState<Limits | null>(null);
   const [titleFilter, setTitleFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -46,10 +38,7 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
     setBusy(true);
     setStatus(null);
     try {
-      const [history, quota] = await Promise.all([
-        zlibRequest('/api/zlib/history', { page: 1, date_from: dateFrom, date_to: dateTo, domain }),
-        zlibRequest('/api/zlib/limits', { domain }),
-      ]);
+      const history = await zlibRequest('/api/zlib/history', { page: 1, date_from: dateFrom, date_to: dateTo, domain });
       if (!history.ok) {
         setStatus(`${history.error?.code ?? 'unknown'}：${history.error?.message ?? '读取失败'}`);
         setRows([]);
@@ -61,7 +50,6 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
         setExhausted((history.items ?? []).length < PAGE_SIZE);
         if (!(history.items ?? []).length) setStatus('该条件下没有下载记录。');
       }
-      if (quota.ok) setLimits((quota.limits as Limits) ?? null);
     } finally {
       setBusy(false);
     }
@@ -135,25 +123,13 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
   };
 
   const stale = loadedDomain !== null && loadedDomain !== domain;
-  const percent = limits && limits.daily_allowed
-    ? Math.min(100, Math.round(((limits.daily_amount ?? 0) / limits.daily_allowed) * 100))
-    : 0;
 
   return (
     <section className="glass-panel" style={{ padding: '1.4rem' }}>
       <div className="page-head">
         <h2>下载历史</h2>
         <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-          {limits?.source === 'eapi' ? '配额来源 eAPI' : '配额来源 HTML'}
-        </span>
-      </div>
-
-      <div className="quota">
-        <div className="bar">
-          <i style={{ width: `${percent}%` }} />
-        </div>
-        <span className="num">
-          {limits ? `${limits.daily_amount ?? 0}/${limits.daily_allowed ?? 0}` : '—/—'}
+          当日下载配额显示在顶栏
         </span>
       </div>
 

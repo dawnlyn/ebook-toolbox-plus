@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { API_BASE, ZLIB_DOMAINS } from './api';
+import { useCallback, useEffect, useState } from 'react';
+import { API_BASE, ZLIB_DOMAINS, zlibRequest } from './api';
 import type { ZlibDomain } from './api';
 
 interface AccountBarProps {
@@ -16,6 +16,13 @@ interface Settings {
   zlibrary_remix_userkey: string;
 }
 
+interface Quota {
+  daily_amount?: number;
+  daily_allowed?: number;
+  daily_remaining?: number;
+  source?: string;
+}
+
 const EMPTY: Settings = {
   zlibrary_email: '',
   zlibrary_password: '',
@@ -28,6 +35,7 @@ export default function AccountBar({ domain, onDomainChange, onLoginState, logge
   const [reveal, setReveal] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
+  const [quota, setQuota] = useState<Quota | null>(null);
 
   useEffect(() => {
     fetch(`${API_BASE}/api/settings`)
@@ -47,6 +55,22 @@ export default function AccountBar({ domain, onDomainChange, onLoginState, logge
     setNote({ text, bad });
     setTimeout(() => setNote(null), 4000);
   };
+
+  const loadQuota = useCallback(async () => {
+    setBusy('quota');
+    try {
+      const payload = await zlibRequest('/api/zlib/limits', { domain });
+      if (payload.ok) {
+        setQuota((payload.limits as Quota) ?? null);
+      } else {
+        flash(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '配额读取失败'}`, true);
+      }
+    } catch (error) {
+      flash(`配额请求失败：${String(error)}`, true);
+    } finally {
+      setBusy(null);
+    }
+  }, [domain]);
 
   const patch = (key: keyof Settings, value: string) => {
     setSettings((prev) => ({ ...prev, [key]: value }));
@@ -77,8 +101,10 @@ export default function AccountBar({ domain, onDomainChange, onLoginState, logge
       if (payload.ok) {
         onLoginState(true, payload);
         flash('登录成功');
+        void loadQuota();
       } else {
         onLoginState(false, null);
+        setQuota(null);
         flash(payload.error?.message ?? '登录失败', true);
       }
     } catch (error) {
@@ -97,9 +123,14 @@ export default function AccountBar({ domain, onDomainChange, onLoginState, logge
       /* 本地状态仍需清理 */
     }
     onLoginState(false, null);
+    setQuota(null);
     setBusy(null);
     flash('已登出');
   };
+
+  const percent = quota && quota.daily_allowed
+    ? Math.min(100, Math.round(((quota.daily_amount ?? 0) / quota.daily_allowed) * 100))
+    : 0;
 
   return (
     <section className="glass-panel top-bar">
@@ -157,6 +188,27 @@ export default function AccountBar({ domain, onDomainChange, onLoginState, logge
       </div>
 
       <div className="actions">
+        {quota ? (
+          <div
+            className="quota"
+            title={`当日已用 ${quota.daily_amount ?? 0} / ${quota.daily_allowed ?? 0}，剩余 ${quota.daily_remaining ?? 0}；来源 ${quota.source === 'eapi' ? 'eAPI' : 'HTML'}`}
+          >
+            <div className="bar">
+              <i style={{ width: `${percent}%` }} />
+            </div>
+            <span className="num">
+              {quota.daily_amount ?? 0}/{quota.daily_allowed ?? 0}
+            </span>
+            <button
+              type="button"
+              style={{ padding: '0.2rem 0.5rem', fontSize: '0.72rem' }}
+              onClick={() => void loadQuota()}
+              disabled={busy !== null}
+            >
+              {busy === 'quota' ? '读取中…' : '刷新配额'}
+            </button>
+          </div>
+        ) : null}
         {note ? (
           <span style={{ fontSize: '0.76rem', color: note.bad ? 'var(--danger-color)' : 'var(--success-color)' }}>
             {note.text}
