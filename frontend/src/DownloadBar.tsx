@@ -7,6 +7,8 @@ export interface DownloadEntry {
   key: string;
   link: string;
   name: string;
+  authors?: string[];
+  ref?: string;
 }
 
 interface DownloadBarProps {
@@ -38,7 +40,12 @@ export default function DownloadBar({
   const enqueue = async () => {
     const items = chosen
       .filter((entry) => entry.link)
-      .map((entry) => ({ link: entry.link, filename_hint: entry.name.slice(0, 60) }));
+      .map((entry) => ({
+        link: entry.link,
+        filename_hint: entry.name,
+        authors: entry.authors ?? [],
+        book_ref: entry.ref ?? '',
+      }));
 
     if (!items.length) {
       onResult('选中的条目里没有可用的下载入口。');

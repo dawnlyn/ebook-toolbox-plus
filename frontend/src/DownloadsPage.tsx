@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   clearDownloads,
   fetchDownloads,
+  fixDownloadNames,
   formatBytes,
   formatSpeed,
   formatStamp,
@@ -113,6 +114,27 @@ export default function DownloadsPage({ logged, active }: Props) {
     }
   };
 
+  const fixNames = async () => {
+    setBusy(true);
+    try {
+      const payload = await fixDownloadNames();
+      if (payload.ok) {
+        const count = (key: string) => Number(payload[key] ?? 0);
+        setStatus(
+          `文件名修复：重命名 ${count('renamed')}，已正确 ${count('already')}，` +
+            `失败 ${count('failed')}，缺少书籍链接跳过 ${count('skipped')}`
+        );
+      } else {
+        setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '修复失败'}`);
+      }
+      await load();
+    } catch (error) {
+      setStatus(`修复请求失败：${String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const actOn = async (record: DownloadRecord) => {
     const live = LIVE_STATUSES.has(record.status);
     setBusy(true);
@@ -144,6 +166,9 @@ export default function DownloadsPage({ logged, active }: Props) {
           </button>
           <button type="button" onClick={() => void retry()} disabled={busy || failed === 0}>
             {failed ? `重新下载失败项（${failed}）` : '重新下载失败项'}
+          </button>
+          <button type="button" onClick={() => void fixNames()} disabled={busy}>
+            修复文件名
           </button>
           <button type="button" onClick={() => void clear()} disabled={busy || records.length === 0}>
             清除下载记录

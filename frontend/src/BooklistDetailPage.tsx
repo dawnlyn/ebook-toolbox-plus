@@ -3,7 +3,7 @@ import CoverTile from './CoverTile';
 import DownloadBar from './DownloadBar';
 import { useDownloadedTokens } from './useDownloadedTokens';
 import { useSelection } from './useSelection';
-import { bookKey, zlibRequest } from './api';
+import { authorNames, bookKey, zlibRequest } from './api';
 import type { Book, ZlibDomain } from './api';
 
 interface Props {
@@ -32,6 +32,8 @@ export default function BooklistDetailPage({ listUrl, domain, logged, onOpenBook
             key,
             link: String(book.download_url ?? ''),
             name: String(book.name ?? book.title ?? ''),
+            authors: authorNames(book),
+            ref: String(book.url ?? ''),
           },
         };
       }),

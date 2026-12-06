@@ -54,14 +54,15 @@
    - **首页**：搜索栏单独一行，下列全部筛选参数（普通/全文、返回条数、格式、语言、年份区间、精确匹配）。只有点击按钮才发请求；未搜索时展示推荐内容。
    - **书单**：行式列表，每行是「标题 + 作者 + 数量 + 浏览量」再加前 9 张封面预览；点击标题进入书单详情，详情页的封面墙与首页一致。
    - **下载历史**：标题筛选（仅本地已加载行）、服务端日期范围（起止必须成对填写）；「加载下一页」追加到尾部，新加载的行默认不勾选；刷新只取第一页，追加过的页会收回。当日下载配额进度条在顶栏，登录时读一次，之后由「刷新配额」按钮更新。
-   - **下载列表**：顶部是固定的工具条（不随列表滚动），右侧按钮依次为刷新、停止下载、重新下载失败项、清除下载记录。列表按编号正序不分页展示本机全部下载记录，列为编号、状态、文件名、完整路径（含扩展名）、进度、速度、时间、操作；速度是最近 0.5 秒窗口的实际字节速率，仅对下载中的行有意义；操作列对进行中的行给「停止下载」，对失败的行给「重试」，其余显示占位。停止会取消排队与进行中的任务，清空该行的字节并删除未完成的 `.part`，不保留进度。任务运行期间每秒轮询进度，空闲后不再自动请求。「清除下载记录」只删记录，不动磁盘文件；「重新下载失败项」清除失败项残留的 `.part`、把该行状态与字节重置后按原编号重新入队。记录存于 `output/downloads.sqlite3`，重启后端仍在。
+   - **下载列表**：顶部是固定的工具条（不随列表滚动），右侧按钮依次为刷新、停止下载、重新下载失败项、修复文件名、清除下载记录。列表按编号正序不分页展示本机全部下载记录，列为编号、状态、文件名、完整路径（含扩展名）、进度、速度、时间、操作；速度是最近 0.5 秒窗口的实际字节速率，仅对下载中的行有意义；操作列对进行中的行给「停止下载」，对失败的行给「重试」，其余显示占位。停止会取消排队与进行中的任务，清空该行的字节并删除未完成的 `.part`，不保留进度。任务运行期间每秒轮询进度，空闲后不再自动请求。「修复文件名」按编号顺序读取每条记录的书籍元信息，把已下载文件改成 `标题 (作者)` 命名；查询并发与下载并发共用同一个闸，已确认正确的行不再查询（因此接口 5xx 只需再点一次），入队时没带书籍链接的老记录会被跳过并计入「跳过」。「清除下载记录」只删记录，不动磁盘文件；「重新下载失败项」清除失败项残留的 `.part`、把该行状态与字节重置后按原编号重新入队。记录存于 `output/downloads.sqlite3`，重启后端仍在。
    - **设置**：下载目录、并发下载数量（1-100，默认 5）与出口代理（逗号分隔，需带 `http://` 或 `socks5://` 前缀，留空表示直连）；保存写入 `.env`，目录与并发立即作用于当前客户端与队列，并发数只影响之后入队的任务，修改代理会重建客户端因此需要重新登录。协议前缀缺失时返回 400 且不落盘。顶栏只提交凭据四项，不会覆盖目录、并发与代理配置。
    - **书籍详情**：上半左侧只有封面，右侧依次是标题、作者、下载、评分、简介与其余字段（两列）；下半为相关推荐。字段按书页实际存在的 `property_*` 行读取。
+   - 下载文件名统一为 `标题 (作者)`（站点自己的命名习惯，多作者取第一位）：Windows 禁用字符 `< > : " / \ | ? *` 与控制字符直接删除，标题按字符数计（中文算一个）最长 64 个，超出截断并补 `…`，扩展名仍按 `Content-Disposition` 的建议文件名优先、其次按 Content-Type 推断。
    - 封面墙上的每张封面带固定覆层，左上角为复选框，工具条支持全选/反选/下载选中；下载是入队，不在页面上等待完成。封面右下角的「已下载」按最近 3 页下载历史中的书目令牌判定。
    - 页面保活：各页常驻挂载，切换导航不会重新请求；站点切换只提示数据已过期，需点「刷新」或对应按钮才重新获取。
    - 原有的脚本卡片与 API 测试面板移到「工具」页。API 测试面板的域名跟随顶栏，结果以卡片呈现并可展开原始 JSON；状态条显示本次实际使用的通道（curl 或浏览器）、HTTP 状态码与 503 求解次数。
 
-   后端接口为 `POST /api/zlib/login`、`POST /api/zlib/logout`、`GET /api/zlib/search`、`GET /api/zlib/fulltext`、`GET /api/zlib/limits`、`GET /api/zlib/recommended`、`GET /api/zlib/booklists`、`GET /api/zlib/booklists/books`、`GET /api/zlib/book`、`GET /api/zlib/history`、`POST /api/zlib/download`（入队，单条用 `link`、批量用 `items`）、`GET /api/zlib/downloads`、`POST /api/zlib/downloads/clear`、`POST /api/zlib/downloads/retry`（可带 `id` 只重试一条）、`POST /api/zlib/downloads/stop`（可带 `id` 只停一条）、`GET /api/zlib/download/directory`、`GET /api/zlib/eapi`、`GET /api/zlib/eapi/{endpoint}`；除 `downloads` 两个端点外均接受可选的 `domain` 参数。
+   后端接口为 `POST /api/zlib/login`、`POST /api/zlib/logout`、`GET /api/zlib/search`、`GET /api/zlib/fulltext`、`GET /api/zlib/limits`、`GET /api/zlib/recommended`、`GET /api/zlib/booklists`、`GET /api/zlib/booklists/books`、`GET /api/zlib/book`、`GET /api/zlib/history`、`POST /api/zlib/download`（入队，单条用 `link`、批量用 `items`）、`GET /api/zlib/downloads`、`POST /api/zlib/downloads/clear`、`POST /api/zlib/downloads/retry`（可带 `id` 只重试一条）、`POST /api/zlib/downloads/stop`（可带 `id` 只停一条）、`POST /api/zlib/downloads/fix-names`、`GET /api/zlib/download/directory`、`GET /api/zlib/eapi`、`GET /api/zlib/eapi/{endpoint}`；除 `downloads` 两个端点外均接受可选的 `domain` 参数。
 
    **脚本卡片支持以下选项：**
    - **不更新索引**：勾选后跳过文件索引的刷新检查，直接使用已有 SQLite 索引，适用于索引已是最新的情况，可节省等待时间。

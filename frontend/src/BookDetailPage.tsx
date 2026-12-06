@@ -109,7 +109,14 @@ export default function BookDetailPage({ token, domain, logged, onAuthor }: Prop
     setNote(null);
     try {
       const payload = await queueDownloads(
-        [{ link: String(book.download_url), filename_hint: String(book.name ?? '').slice(0, 60) }],
+        [
+          {
+            link: String(book.download_url),
+            filename_hint: String(book.name ?? ''),
+            authors: authorNames(book),
+            book_ref: String(book.url ?? ''),
+          },
+        ],
         domain
       );
       setNote(

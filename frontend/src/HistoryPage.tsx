@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import DownloadBar from './DownloadBar';
 import { useSelection } from './useSelection';
-import { queueDownloads, zlibRequest } from './api';
+import { authorNames, queueDownloads, zlibRequest } from './api';
 import type { Book, ZlibDomain } from './api';
 
 interface Props {
@@ -106,13 +106,22 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
         key: keyOf(row, index),
         link: String(row.download_url ?? ''),
         name: String(row.name ?? ''),
+        authors: authorNames(row),
+        ref: String(row.url ?? ''),
       })),
     [visible]
   );
 
   const downloadOne = async (row: Book) => {
     const payload = await queueDownloads(
-      [{ link: String(row.download_url ?? ''), filename_hint: String(row.name ?? '').slice(0, 60) }],
+      [
+        {
+          link: String(row.download_url ?? ''),
+          filename_hint: String(row.name ?? ''),
+          authors: authorNames(row),
+          book_ref: String(row.url ?? ''),
+        },
+      ],
       domain
     );
     setStatus(

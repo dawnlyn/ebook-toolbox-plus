@@ -141,6 +141,8 @@ export interface DownloadList extends ZlibEnvelope {
 export interface QueueItem {
   link: string;
   filename_hint?: string;
+  authors?: string[];
+  book_ref?: string;
 }
 
 export async function queueDownloads(items: QueueItem[], domain: string, subdir = ''): Promise<ZlibEnvelope> {
@@ -164,6 +166,10 @@ export async function retryDownloads(id?: number): Promise<ZlibEnvelope> {
 
 export async function stopDownloads(id?: number): Promise<ZlibEnvelope> {
   return zlibRequest('/api/zlib/downloads/stop', {}, { method: 'POST', body: JSON.stringify(id ? { id } : {}) });
+}
+
+export async function fixDownloadNames(): Promise<ZlibEnvelope> {
+  return zlibRequest('/api/zlib/downloads/fix-names', {}, { method: 'POST' });
 }
 
 export const STATUS_LABELS: Record<DownloadStatus, string> = {
