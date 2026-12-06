@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import zlibrary_download_store as store
-from env_config import clamp_concurrency
+from env_config import DOWNLOAD_THREADS_DEFAULT, clamp_concurrency, clamp_threads
 from zlibrary_async_const import DOMAIN_CHOICES, ZlibConfigError, book_filename
 
 ALLOWED_DL_PREFIX = "/dl/"
@@ -64,12 +64,17 @@ def _stamp() -> str:
 
 
 class DownloadManager:
-    """Runs download tasks through a semaphore sized by the configured limit."""
+    """Runs download tasks through a semaphore sized by the configured limit.
 
-    def __init__(self, resolve_client, db_path=None, limit=5):
+    Each task itself fans out over ``threads`` byte ranges, so the number of live
+    connections is the concurrency limit multiplied by the thread count.
+    """
+
+    def __init__(self, resolve_client, db_path=None, limit=5, threads=DOWNLOAD_THREADS_DEFAULT):
         self._resolve_client = resolve_client
         self.db_path = Path(db_path) if db_path else store.get_download_db_path()
         self.limit = clamp_concurrency(limit)
+        self.threads = clamp_threads(threads)
         self._semaphore = asyncio.Semaphore(self.limit)
         self._live: dict[int, dict] = {}
         self._tasks: dict[int, asyncio.Task] = {}
@@ -96,6 +101,11 @@ class DownloadManager:
             self.limit = number
             self._semaphore = asyncio.Semaphore(number)
         return self.limit
+
+    def set_threads(self, value) -> int:
+        """Set how many byte ranges the next started task opens."""
+        self.threads = clamp_threads(value)
+        return self.threads
 
     async def enqueue(self, items, *, subdir: str = "", domain: str = "") -> list[int]:
         if not isinstance(items, (list, tuple)):
@@ -319,6 +329,7 @@ class DownloadManager:
                         dest_dir=directory,
                         filename_hint=hint,
                         on_progress=lambda done, total: self._progress(state, done, total),
+                        threads=self.threads,
                     )
                     written = int(outcome.get("bytes") or 0)
                     if not outcome.get("reused"):

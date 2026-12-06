@@ -207,11 +207,14 @@ class ZlibClient:
         config = load_zlibrary_env(env_path)
         return await self.login(config["email"], config["password"])
 
-    async def download_book(self, link: str, dest_dir=None, filename_hint: str = "", authors=None, on_progress=None) -> dict:
+    async def download_book(
+        self, link: str, dest_dir=None, filename_hint: str = "", authors=None, on_progress=None, threads: int = 1
+    ) -> dict:
         """Stream one book file to disk through the challenge-aware transport.
 
         ``link`` accepts a full ``/dl/...`` url or a bare download token.
         ``on_progress(done, total)`` is called per received chunk.
+        ``threads`` above 1 downloads the file over that many parallel byte ranges.
         The file is named ``标题 (作者)`` following the site's own convention;
         calling it again with an already formatted name changes nothing.
         """
@@ -237,7 +240,7 @@ class ZlibClient:
         if not hasattr(transport, "fetch_binary"):
             raise ZlibConfigError("当前传输层不支持文件下载")
         outcome = await transport.fetch_binary(
-            url, target, timeout=max(self.timeout, 600.0), on_progress=on_progress
+            url, target, timeout=max(self.timeout, 600.0), on_progress=on_progress, threads=threads
         )
         outcome["reused"] = False
         return outcome

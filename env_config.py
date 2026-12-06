@@ -7,6 +7,10 @@ DOWNLOAD_CONCURRENCY_DEFAULT = 5
 DOWNLOAD_CONCURRENCY_MIN = 1
 DOWNLOAD_CONCURRENCY_MAX = 100
 
+DOWNLOAD_THREADS_DEFAULT = 16
+DOWNLOAD_THREADS_MIN = 1
+DOWNLOAD_THREADS_MAX = 32
+
 
 def clamp_concurrency(value) -> int:
     """Keep the parallel download count inside the supported range."""
@@ -15,6 +19,15 @@ def clamp_concurrency(value) -> int:
     except (TypeError, ValueError):
         return DOWNLOAD_CONCURRENCY_DEFAULT
     return max(DOWNLOAD_CONCURRENCY_MIN, min(DOWNLOAD_CONCURRENCY_MAX, number))
+
+
+def clamp_threads(value) -> int:
+    """Keep the per-file connection count inside the supported range."""
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return DOWNLOAD_THREADS_DEFAULT
+    return max(DOWNLOAD_THREADS_MIN, min(DOWNLOAD_THREADS_MAX, number))
 
 
 def _parse_env_line(line: str):
@@ -61,6 +74,7 @@ def load_zlibrary_env(env_path: Path | None = None) -> dict[str, object]:
         "domain": "",
         "download_dir": "",
         "download_concurrency": DOWNLOAD_CONCURRENCY_DEFAULT,
+        "download_threads": DOWNLOAD_THREADS_DEFAULT,
     }
 
     if not env_path.exists():
@@ -88,5 +102,7 @@ def load_zlibrary_env(env_path: Path | None = None) -> dict[str, object]:
                 config["download_dir"] = value.strip().replace("\\", "/")
             elif key == "ZLIBRARY_DOWNLOAD_CONCURRENCY":
                 config["download_concurrency"] = clamp_concurrency(value)
+            elif key == "ZLIBRARY_DOWNLOAD_THREADS":
+                config["download_threads"] = clamp_threads(value)
 
     return config

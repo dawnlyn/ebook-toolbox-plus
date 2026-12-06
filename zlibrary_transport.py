@@ -34,6 +34,7 @@ import zlibrary_diamwall as diamwall
 WAF_RETRY_STATUSES = (503,)
 BROWSER_STATUSES = (513, 517)
 CHUNK_SIZE = 1 << 16
+PROBE_RANGE = "bytes=0-0"
 
 
 def build_proxies(proxies) -> dict | None:
@@ -167,30 +168,39 @@ class CurlTransport:
         await asyncio.sleep(0.2)
         return True
 
-    async def fetch_binary(self, url: str, dest_path, timeout: float | None = None, on_progress=None) -> dict:
-        """Stream a file to ``dest_path``, calling ``on_progress(done, total)`` per chunk.
-
-        Nothing reaches the final path until the response is a real file: a DiamWall
-        challenge page is read, solved and discarded, and a half-written body is
-        dropped instead of left behind as a download.
-        """
-        dest = Path(dest_path)
-        session = await self._ensure_session()
-        host = urlparse(url).netloc
+    async def _open(self, session, url: str, host: str, headers, timeout) -> object:
+        """GET a streamed response, solving a DiamWall challenge once if it appears."""
         response = None
-
         for _ in range(2):
-            got = await self._request(
-                session, url, "GET", None, None, timeout=timeout or self._timeout, stream=True
-            )
+            got = await self._request(session, url, "GET", None, headers, timeout=timeout, stream=True)
             status = getattr(got, "status_code", None)
             if status in WAF_RETRY_STATUSES and await self._solve_challenge(session, host, await _read_text(got)):
                 continue
             response = got
             break
-
         if response is None:
             raise ParseFailed("DiamWall 挑战后仍无法下载: %s" % url, http_status=503)
+        return response
+
+    async def fetch_binary(
+        self, url: str, dest_path, timeout: float | None = None, on_progress=None, threads: int = 1
+    ) -> dict:
+        """Download a file to ``dest_path``, calling ``on_progress(done, total)`` per chunk.
+
+        ``threads`` above 1 fetches the file over that many parallel ``Range`` connections;
+        1 keeps a single streamed request. Nothing reaches the final path until the response
+        is a real file: a DiamWall challenge page is read, solved and discarded, and a
+        half-written body is dropped instead of left behind as a download.
+        """
+        dest = Path(dest_path)
+        session = await self._ensure_session()
+        host = urlparse(url).netloc
+        budget = timeout or self._timeout
+
+        if int(threads or 1) > 1:
+            return await self._fetch_ranged(session, url, dest, host, budget, int(threads), on_progress)
+
+        response = await self._open(session, url, host, None, budget)
 
         status = getattr(response, "status_code", None)
         self.last_status = status
@@ -245,6 +255,102 @@ class CurlTransport:
             "transport": self.name,
         }
 
+    async def _fetch_ranged(self, session, url: str, dest: Path, host: str, timeout, threads: int, on_progress) -> dict:
+        """Assemble ``dest`` from ``threads`` byte ranges fetched concurrently.
+
+        The 1-byte probe supplies the file size and proves the server honours Range:
+        an answer of 200 means the header was ignored, and writing that body at several
+        offsets would produce a corrupt file, so it is rejected instead.
+        """
+        probe = await self._open(session, url, host, {"Range": PROBE_RANGE}, timeout)
+        try:
+            status = getattr(probe, "status_code", None)
+            self.last_status = status
+            headers = getattr(probe, "headers", None) or {}
+            content_type = headers_get(headers, "content-type")
+            suggested = content_disposition_filename(headers)
+            span = headers_get(headers, "content-range")
+            total = content_range_total(span)
+            if status != 206 or total <= 0:
+                raise ParseFailed(
+                    "下载入口不支持分块请求（HTTP %s，Content-Range=%r）: %s" % (status, span, url),
+                    http_status=status,
+                )
+            await _read_text(probe)
+        except BaseException:
+            await _close(probe)
+            raise
+        await _close(probe)
+
+        if not suffix_of(dest.name):
+            guess = suffix_of(suggested) or extension_for_content_type(content_type)
+            if guess:
+                dest = dest.with_name(dest.name + guess)
+
+        parts = plan_ranges(total, threads)
+        temp = dest.with_name(dest.name + ".part")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        state = {"done": 0}
+        try:
+            with temp.open("wb") as handle:
+                handle.truncate(total)
+                tasks = [
+                    asyncio.create_task(
+                        self._fetch_part(session, url, host, handle, start, end, timeout, state, total, on_progress)
+                    )
+                    for start, end in parts
+                ]
+                try:
+                    await asyncio.gather(*tasks)
+                except BaseException:
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                    raise
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
+
+        temp.replace(dest)
+        return {
+            "path": str(dest),
+            "bytes": state["done"],
+            "total": total,
+            "content_type": content_type,
+            "suggested_filename": suggested,
+            "transport": self.name,
+        }
+
+    async def _fetch_part(
+        self, session, url, host, handle, start: int, end: int, timeout, state: dict, total: int, on_progress
+    ) -> None:
+        """Fetch one ``bytes=start-end`` span and write it at its own offset."""
+        response = await self._open(session, url, host, {"Range": "bytes=%d-%d" % (start, end)}, timeout)
+        try:
+            status = getattr(response, "status_code", None)
+            self.last_status = status
+            if status != 206:
+                raise ParseFailed("分块 %d-%d 收到 HTTP %s: %s" % (start, end, status, url), http_status=status)
+
+            position = start
+            async for chunk in response.aiter_content(chunk_size=CHUNK_SIZE):
+                if not chunk:
+                    continue
+                handle.seek(position)
+                handle.write(chunk)
+                position += len(chunk)
+                state["done"] += len(chunk)
+                if on_progress:
+                    on_progress(state["done"], total)
+                if position > end + 1:
+                    raise ParseFailed("分块 %d-%d 收到了超出区间的数据: %s" % (start, end, url), http_status=status)
+            if position != end + 1:
+                raise ParseFailed(
+                    "分块 %d-%d 只收到 %d 字节: %s" % (start, end, position - start, url), http_status=status
+                )
+        finally:
+            await _close(response)
+
 
 def headers_get(headers, name: str) -> str:
     try:
@@ -283,6 +389,28 @@ def _content_length(headers) -> int:
         return int(headers_get(headers, "content-length") or 0)
     except ValueError:
         return 0
+
+
+def content_range_total(value) -> int:
+    """Read the whole-file size out of a ``Content-Range: bytes 0-0/12345`` header."""
+    tail = str(value or "").rpartition("/")[2].strip()
+    return int(tail) if tail.isdigit() else 0
+
+
+def plan_ranges(total: int, threads: int) -> list[tuple[int, int]]:
+    """Split a file into inclusive ``[start, end]`` byte spans of equal size.
+
+    A file shorter than the thread count yields fewer spans rather than empty ones.
+    """
+    parts = max(1, min(int(threads) or 1, int(total)))
+    size = -(-int(total) // parts)
+    spans = []
+    start = 0
+    while start < total:
+        end = min(start + size - 1, total - 1)
+        spans.append((start, end))
+        start = end + 1
+    return spans
 
 
 def suffix_of(filename: str) -> str:
