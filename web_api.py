@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from env_config import clamp_concurrency, clamp_threads, load_zlibrary_env, validate_proxies, ENV_FILE
+from env_config import clamp_concurrency, load_zlibrary_env, validate_proxies, ENV_FILE
 from Zlibrary import WafBlocked, Zlibrary
 
 BS = chr(92)
@@ -47,7 +47,6 @@ async def lifespan(application: FastAPI):
     application.state.download_manager = DownloadManager(
         lambda domain: get_zlib_client_for_state(application.state, domain),
         limit=load_zlibrary_env()["download_concurrency"],
-        threads=load_zlibrary_env()["download_threads"],
     )
     yield
     manager = getattr(application.state, "download_manager", None)
@@ -271,7 +270,6 @@ class EnvConfigModel(BaseModel):
     # 未出现在请求体里的字段保持 .env 原值，避免只改凭据时把其他配置写回默认值
     zlibrary_download_dir: str | None = None
     zlibrary_download_concurrency: int | None = None
-    zlibrary_download_threads: int | None = None
     zlibrary_proxies: str | None = None
 
 @app.get("/api/settings")
@@ -297,7 +295,6 @@ def save_settings(request: Request, config: EnvConfigModel):
             lines_arr.append(f"{key}={val}\n")
     
     concurrency = None
-    threads = None
     proxies = None
     if config.zlibrary_proxies is not None:
         try:
@@ -306,8 +303,6 @@ def save_settings(request: Request, config: EnvConfigModel):
             return zlib_failure(exc)
     if config.zlibrary_download_concurrency is not None:
         concurrency = clamp_concurrency(config.zlibrary_download_concurrency)
-    if config.zlibrary_download_threads is not None:
-        threads = clamp_threads(config.zlibrary_download_threads)
 
     update_or_append(lines, "ZLIBRARY_EMAIL", config.zlibrary_email)
     update_or_append(lines, "ZLIBRARY_PASSWORD", config.zlibrary_password)
@@ -319,8 +314,6 @@ def save_settings(request: Request, config: EnvConfigModel):
         update_or_append(lines, "ZLIBRARY_PROXIES", ",".join(proxies))
     if concurrency is not None:
         update_or_append(lines, "ZLIBRARY_DOWNLOAD_CONCURRENCY", str(concurrency))
-    if threads is not None:
-        update_or_append(lines, "ZLIBRARY_DOWNLOAD_THREADS", str(threads))
 
     with ENV_FILE.open("w", encoding="utf-8") as f:
         f.writelines(lines)
@@ -332,15 +325,12 @@ def save_settings(request: Request, config: EnvConfigModel):
     manager = getattr(request.app.state, "download_manager", None)
     if manager is not None and concurrency is not None:
         manager.set_limit(concurrency)
-    if manager is not None and threads is not None:
-        manager.set_threads(threads)
 
     saved = load_zlibrary_env()
     return {
         "status": "ok",
         "download_dir": saved["download_dir"],
         "download_concurrency": saved["download_concurrency"],
-        "download_threads": saved["download_threads"],
         "proxies": saved["proxies"],
     }
 
@@ -541,7 +531,6 @@ def _download_manager(request: Request) -> DownloadManager:
         manager = DownloadManager(
             lambda domain: get_zlib_client_for_state(request.app.state, domain),
             limit=load_zlibrary_env()["download_concurrency"],
-            threads=load_zlibrary_env()["download_threads"],
         )
         request.app.state.download_manager = manager
     return manager
@@ -560,7 +549,6 @@ async def zlib_download(request: Request, payload: dict):
 
     manager = _download_manager(request)
     manager.set_limit(load_zlibrary_env()["download_concurrency"])
-    manager.set_threads(load_zlibrary_env()["download_threads"])
     try:
         ids = await manager.enqueue(
             items,

@@ -6,7 +6,6 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-import env_config
 import zlibrary_download_manager as manager
 import zlibrary_download_store as store
 from zlibrary_async_const import ZlibConfigError
@@ -45,10 +44,9 @@ class FakeClient:
         finally:
             self.inflight -= 1
 
-    async def download_book(self, link, dest_dir=None, filename_hint="", on_progress=None, threads=1):
+    async def download_book(self, link, dest_dir=None, filename_hint="", on_progress=None):
         self.inflight += 1
         self.peak = max(self.peak, self.inflight)
-        self.calls.append((link, threads))
         try:
             await asyncio.sleep(0.01)
             behaviour = self.results.get(link, "ok")
@@ -72,12 +70,9 @@ class FakeClient:
             self.inflight -= 1
 
 
-def build_manager(root, client, limit=5, threads=16):
+def build_manager(root, client, limit=5):
     return manager.DownloadManager(
-        lambda domain: _resolved(client),
-        db_path=Path(root) / "downloads.sqlite3",
-        limit=limit,
-        threads=threads,
+        lambda domain: _resolved(client), db_path=Path(root) / "downloads.sqlite3", limit=limit
     )
 
 
@@ -281,7 +276,6 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
     async def test_limit_is_clamped(self):
         client = FakeClient(self.target_dir)
         tool = build_manager(self.root, client, limit=999)
-        self.assertEqual(tool.limit, env_config.DOWNLOAD_CONCURRENCY_MAX)
         self.assertEqual(tool.limit, 10)
         self.assertEqual(tool.set_limit(0), 1)
         self.assertEqual(tool.set_limit("nope"), 5)
@@ -410,10 +404,9 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_snapshot_reports_live_progress(self):
         class SlowClient(FakeClient):
-            async def download_book(self, link, dest_dir=None, filename_hint="", on_progress=None, threads=1):
+            async def download_book(self, link, dest_dir=None, filename_hint="", on_progress=None):
                 self.inflight += 1
                 self.peak = max(self.peak, self.inflight)
-                self.calls.append((link, threads))
                 on_progress(5, 20)
                 self.progressed = True
                 await asyncio.sleep(0.2)
@@ -484,10 +477,9 @@ class HangingClient(FakeClient):
         self.gate = asyncio.Event()
         self.cancelled = []
 
-    async def download_book(self, link, dest_dir=None, filename_hint="", on_progress=None, threads=1):
+    async def download_book(self, link, dest_dir=None, filename_hint="", on_progress=None):
         self.inflight += 1
         self.peak = max(self.peak, self.inflight)
-        self.calls.append((link, threads))
         try:
             if on_progress:
                 on_progress(1000, 4000)
@@ -750,42 +742,6 @@ class FixNamesTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(summary["renamed"], 8)
         self.assertEqual(self.client.meta_peak, 2)
-
-
-class ThreadTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        self._temp = tempfile.TemporaryDirectory()
-        self.root = Path(self._temp.name)
-        self.books = self.root / "books"
-        self.books.mkdir()
-        self.client = FakeClient(self.books)
-        self.tool = build_manager(self.root, self.client, limit=2, threads=4)
-
-    def tearDown(self):
-        self._temp.cleanup()
-
-    def test_manager_defaults_to_the_configured_thread_count(self):
-        fresh = manager.DownloadManager(lambda domain: _resolved(self.client), db_path=self.root / "fresh.sqlite3")
-        self.assertEqual(fresh.threads, env_config.DOWNLOAD_THREADS_DEFAULT)
-
-    async def test_threads_reach_the_client(self):
-        await self.tool.enqueue([{"link": "https://z-library.sk/dl/a", "filename_hint": "one.epub"}])
-        await self.tool.wait_all()
-        self.assertEqual(self.client.calls, [("https://z-library.sk/dl/a", 4)])
-
-    def test_set_threads_stays_inside_the_supported_range(self):
-        self.assertEqual(self.tool.set_threads(9), 9)
-        self.assertEqual(self.tool.set_threads(999), env_config.DOWNLOAD_THREADS_MAX)
-        self.assertEqual(self.tool.set_threads(0), env_config.DOWNLOAD_THREADS_MIN)
-        self.assertEqual(self.tool.set_threads("not a number"), env_config.DOWNLOAD_THREADS_DEFAULT)
-
-    async def test_changed_thread_count_applies_to_the_next_task(self):
-        await self.tool.enqueue([{"link": "https://z-library.sk/dl/a", "filename_hint": "one.epub"}])
-        await self.tool.wait_all()
-        self.tool.set_threads(11)
-        await self.tool.enqueue([{"link": "https://z-library.sk/dl/b", "filename_hint": "two.epub"}])
-        await self.tool.wait_all()
-        self.assertEqual([threads for _link, threads in self.client.calls], [4, 11])
 
 
 if __name__ == "__main__":

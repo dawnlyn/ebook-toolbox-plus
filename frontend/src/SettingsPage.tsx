@@ -10,19 +10,15 @@ interface ServerConfig {
   proxies?: string[];
   download_dir?: string;
   download_concurrency?: number;
-  download_threads?: number;
 }
 
 const CONMIN = 1;
 const CONMAX = 10;
-const THMIN = 1;
-const THMAX = 32;
 
 export default function SettingsPage() {
   const [config, setConfig] = useState<ServerConfig>({});
   const [directory, setDirectory] = useState('');
   const [concurrency, setConcurrency] = useState('5');
-  const [threads, setThreads] = useState('16');
   const [proxies, setProxies] = useState('');
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -35,7 +31,6 @@ export default function SettingsPage() {
       setConfig(payload);
       setDirectory(String(payload.download_dir ?? ''));
       setConcurrency(String(payload.download_concurrency ?? 5));
-      setThreads(String(payload.download_threads ?? 16));
       setProxies((payload.proxies ?? []).join(', '));
     } catch (error) {
       setStatus(`读取配置失败：${String(error)}`);
@@ -61,11 +56,6 @@ export default function SettingsPage() {
       setStatus(`并发数量需在 ${CONMIN}-${CONMAX} 之间。`);
       return;
     }
-    const threadNumber = Number(threads);
-    if (!Number.isFinite(threadNumber) || threadNumber < THMIN || threadNumber > THMAX) {
-      setStatus(`线程数量需在 ${THMIN}-${THMAX} 之间。`);
-      return;
-    }
 
     setBusy(true);
     try {
@@ -79,22 +69,19 @@ export default function SettingsPage() {
           zlibrary_remix_userkey: config.remix_userkey ?? '',
           zlibrary_download_dir: directory.trim(),
           zlibrary_download_concurrency: Math.trunc(number),
-          zlibrary_download_threads: Math.trunc(threadNumber),
           zlibrary_proxies: proxies.trim(),
         }),
       });
       const payload = (await response.json()) as {
         status?: string;
         download_concurrency?: number;
-        download_threads?: number;
         proxies?: string[];
         error?: { code?: string; message?: string };
       };
       if (response.ok && payload.status === 'ok') {
         const count = (payload.proxies ?? []).length;
         setStatus(
-          `已保存。并发 ${payload.download_concurrency ?? number}，` +
-            `每本 ${payload.download_threads ?? threadNumber} 线程；` +
+          `已保存。并发 ${payload.download_concurrency ?? number}；` +
             `目录${directory.trim() ? `为 ${directory.trim()}` : '留空，将写入 output/zlibrary'}；` +
             `代理${count ? `${count} 个出口（修改后需重新登录）` : '留空，直连'}`
         );
@@ -143,16 +130,6 @@ export default function SettingsPage() {
             onChange={(event) => setConcurrency(event.target.value)}
           />
         </label>
-        <label className="field" style={{ minWidth: 160 }}>
-          <span>多线程下载：每本线程数（{THMIN}-{THMAX}）</span>
-          <input
-            type="number"
-            min={THMIN}
-            max={THMAX}
-            value={threads}
-            onChange={(event) => setThreads(event.target.value)}
-          />
-        </label>
         <label className="field" style={{ minWidth: 360 }}>
           <span>出口代理（逗号分隔，留空表示直连）</span>
           <input
@@ -165,8 +142,7 @@ export default function SettingsPage() {
       </div>
 
       <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginTop: '0.6rem' }}>
-        线程数是单本书同时建立的连接数，总连接数为并发数乘以线程数。两项都对下一次入队生效，已在下载的任务不受影响。
-        修改代理会重建客户端，需要重新登录。
+        并发数对下一次入队生效，已在下载的任务不受影响。修改代理会重建客户端，需要重新登录。
         账户与站点在顶栏设置。
       </div>
 

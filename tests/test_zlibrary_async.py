@@ -388,10 +388,9 @@ class BinaryDownloadTests(unittest.TestCase):
             self.urls.append(url)
             return {"status": 200, "html": "", "cookies": {}, "transport": "fake"}
 
-        async def fetch_binary(self, url, dest_path, timeout=None, on_progress=None, threads=1):
+        async def fetch_binary(self, url, dest_path, timeout=None, on_progress=None):
             from pathlib import Path
 
-            self.threads = threads
             self.urls.append(("BIN", url))
             target = Path(dest_path)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -431,20 +430,6 @@ class BinaryDownloadTests(unittest.TestCase):
             self.assertTrue(outcome["path"].replace(BS, "/").endswith("abc123"))
             self.assertEqual(outcome["bytes"], 15)
             self.assertFalse(outcome["reused"])
-
-    def test_thread_count_is_forwarded_to_the_transport(self):
-        transport = self.BinaryTransport()
-        client = self.loggedIn(transport)
-        with tempfile.TemporaryDirectory() as temp_dir:
-            client.set_download_dir(temp_dir)
-            self.run_async(client.download_book("https://z-library.sk/dl/first"))
-            self.assertEqual(transport.threads, 1)
-            self.run_async(client.download_book("https://z-library.sk/dl/second", threads=9))
-            self.assertEqual(transport.threads, 9)
-            self.assertEqual(
-                [url for kind, url in transport.urls if kind == "BIN"],
-                ["https://z-library.sk/dl/first", "https://z-library.sk/dl/second"],
-            )
 
     def test_bare_token_is_expanded_and_hint_is_sanitized(self):
         transport = self.BinaryTransport()

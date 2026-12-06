@@ -101,7 +101,6 @@ class EnvConfigTests(unittest.TestCase):
                 "domain",
                 "download_concurrency",
                 "download_dir",
-                "download_threads",
                 "email",
                 "password",
                 "proxies",
@@ -163,39 +162,6 @@ class EnvConfigTests(unittest.TestCase):
         self.assertEqual(module.clamp_concurrency("7"), 7)
         self.assertEqual(module.clamp_concurrency(None), 5)
         self.assertEqual(module.clamp_concurrency(200), 10)
-
-    def test_download_threads_defaults_to_sixteen(self):
-        module = load_module("env_config", REPO_ROOT / "env_config.py")
-        with tempfile.TemporaryDirectory() as temp_dir:
-            env_path = Path(temp_dir) / ".env"
-            env_path.write_text("ZLIBRARY_EMAIL=a@b.c\n", encoding="utf-8")
-            config = module.load_zlibrary_env(env_path)
-        self.assertEqual(config["download_threads"], 16)
-
-    def test_download_threads_is_read_and_clamped(self):
-        module = load_module("env_config", REPO_ROOT / "env_config.py")
-        for raw, expected in (
-            ("8", 8),
-            ("1", 1),
-            ("32", 32),
-            ("0", 1),
-            ("-4", 1),
-            ("64", 32),
-            ("abc", 16),
-            ("", 16),
-        ):
-            with tempfile.TemporaryDirectory() as temp_dir:
-                env_path = Path(temp_dir) / ".env"
-                env_path.write_text("ZLIBRARY_DOWNLOAD_THREADS=%s\n" % raw, encoding="utf-8")
-                config = module.load_zlibrary_env(env_path)
-            self.assertEqual(config["download_threads"], expected, raw)
-
-    def test_clamp_threads_helper(self):
-        module = load_module("env_config", REPO_ROOT / "env_config.py")
-        self.assertEqual(module.clamp_threads("3"), 3)
-        self.assertEqual(module.clamp_threads(None), 16)
-        self.assertEqual(module.clamp_threads(99), 32)
-
 
     def test_validate_proxies_requires_a_scheme(self):
         module = load_module("env_config", REPO_ROOT / "env_config.py")
