@@ -164,5 +164,25 @@ class EnvConfigTests(unittest.TestCase):
         self.assertEqual(module.clamp_concurrency(200), 100)
 
 
+    def test_validate_proxies_requires_a_scheme(self):
+        module = load_module("env_config", REPO_ROOT / "env_config.py")
+
+        self.assertEqual(module.validate_proxies(""), [])
+        self.assertEqual(module.validate_proxies(None), [])
+        self.assertEqual(
+            module.validate_proxies(" http://a.example:1 , socks5://b.example:2 "),
+            ["http://a.example:1", "socks5://b.example:2"],
+        )
+
+    def test_validate_proxies_rejects_a_bare_address(self):
+        import zlibrary_async_const
+
+        module = load_module("env_config", REPO_ROOT / "env_config.py")
+
+        with self.assertRaises(zlibrary_async_const.ZlibConfigError) as ctx:
+            module.validate_proxies("127.0.0.1:8080")
+        self.assertIn("协议前缀", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

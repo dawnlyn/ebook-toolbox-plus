@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from env_config import clamp_concurrency, load_zlibrary_env, ENV_FILE
+from env_config import clamp_concurrency, load_zlibrary_env, validate_proxies, ENV_FILE
 from Zlibrary import WafBlocked, Zlibrary
 
 BS = chr(92)
@@ -267,8 +267,10 @@ class EnvConfigModel(BaseModel):
     zlibrary_password: str
     zlibrary_remix_userid: str
     zlibrary_remix_userkey: str
-    zlibrary_download_dir: str = ""
-    zlibrary_download_concurrency: int = 5
+    # 未出现在请求体里的字段保持 .env 原值，避免只改凭据时把其他配置写回默认值
+    zlibrary_download_dir: str | None = None
+    zlibrary_download_concurrency: int | None = None
+    zlibrary_proxies: str | None = None
 
 @app.get("/api/settings")
 def get_settings():
@@ -292,25 +294,45 @@ def save_settings(request: Request, config: EnvConfigModel):
         if not found:
             lines_arr.append(f"{key}={val}\n")
     
-    concurrency = clamp_concurrency(config.zlibrary_download_concurrency)
+    concurrency = None
+    proxies = None
+    if config.zlibrary_proxies is not None:
+        try:
+            proxies = validate_proxies(config.zlibrary_proxies)
+        except ZlibConfigError as exc:
+            return zlib_failure(exc)
+    if config.zlibrary_download_concurrency is not None:
+        concurrency = clamp_concurrency(config.zlibrary_download_concurrency)
+
     update_or_append(lines, "ZLIBRARY_EMAIL", config.zlibrary_email)
     update_or_append(lines, "ZLIBRARY_PASSWORD", config.zlibrary_password)
     update_or_append(lines, "ZLIBRARY_REMIX_USERID", config.zlibrary_remix_userid)
     update_or_append(lines, "ZLIBRARY_REMIX_USERKEY", config.zlibrary_remix_userkey)
-    update_or_append(lines, "ZLIBRARY_DOWNLOAD_DIR", (config.zlibrary_download_dir or "").strip())
-    update_or_append(lines, "ZLIBRARY_DOWNLOAD_CONCURRENCY", str(concurrency))
+    if config.zlibrary_download_dir is not None:
+        update_or_append(lines, "ZLIBRARY_DOWNLOAD_DIR", config.zlibrary_download_dir.strip())
+    if proxies is not None:
+        update_or_append(lines, "ZLIBRARY_PROXIES", ",".join(proxies))
+    if concurrency is not None:
+        update_or_append(lines, "ZLIBRARY_DOWNLOAD_CONCURRENCY", str(concurrency))
 
     with ENV_FILE.open("w", encoding="utf-8") as f:
         f.writelines(lines)
 
-    client = request.app.state.zlib_client
-    if client is not None:
-        client.set_download_dir(config.zlibrary_download_dir)
+    if config.zlibrary_download_dir is not None:
+        client = request.app.state.zlib_client
+        if client is not None:
+            client.set_download_dir(config.zlibrary_download_dir)
     manager = getattr(request.app.state, "download_manager", None)
-    if manager is not None:
+    if manager is not None and concurrency is not None:
         manager.set_limit(concurrency)
 
-    return {"status": "ok", "download_concurrency": concurrency}
+    saved = load_zlibrary_env()
+    return {
+        "status": "ok",
+        "download_dir": saved["download_dir"],
+        "download_concurrency": saved["download_concurrency"],
+        "proxies": saved["proxies"],
+    }
 
 @app.get("/api/scripts")
 def get_scripts():

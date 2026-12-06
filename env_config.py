@@ -38,6 +38,17 @@ def _parse_env_line(line: str):
     return key, value
 
 
+def validate_proxies(raw: str | None) -> list[str]:
+    """Split a proxy list and reject entries without a scheme before anything is written."""
+    from zlibrary_async_const import ZlibConfigError
+
+    entries = [item.strip() for item in (raw or "").split(",") if item.strip()]
+    for entry in entries:
+        if "://" not in entry:
+            raise ZlibConfigError(f"代理地址需要带协议前缀（http:// 或 socks5://）：{entry}")
+    return entries
+
+
 def load_zlibrary_env(env_path: Path | None = None) -> dict[str, object]:
     """Load Z-Library credentials, proxy list and domain from a project-local .env file."""
     env_path = env_path or ENV_FILE
