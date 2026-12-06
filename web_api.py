@@ -574,11 +574,11 @@ async def zlib_downloads_clear(request: Request, payload: dict = None):
     return {"ok": True, **result}
 
 
-@app.get("/api/zlib/local-downloads")
-async def zlib_local_downloads(request: Request):
-    """本机自己下完且文件仍在磁盘上的书籍 token，用于标记「已本地下载」。"""
-    tokens = _download_manager(request).local_tokens()
-    return {"ok": True, "tokens": sorted(tokens)}
+@app.post("/api/zlib/local-downloads")
+async def zlib_local_downloads(request: Request, payload: dict = None):
+    """按「标题 (作者)」命名规则在本机下载目录里查文件，命中即视为已本地下载。"""
+    keys = _download_manager(request).local_matches((payload or {}).get("items") or [])
+    return {"ok": True, "keys": keys}
 
 
 @app.post("/api/zlib/downloads/retry")

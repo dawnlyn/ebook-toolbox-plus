@@ -254,8 +254,8 @@ class DownloadManager:
         wanted = book_filename(title, detail.get("authors"))
         source = Path(path_text)
         if not source.exists():
-            self._mark_name(row["id"], "failed", "本地文件已不在记录的路径")
-            return "failed"
+            # 记录指向的文件已不在原路径（被移走或手工改名），跳过继续处理下一条
+            return "skipped"
         if source.stem == wanted:
             self._mark_name(row["id"], "ok", "", name=wanted)
             return "already"
@@ -401,19 +401,37 @@ class DownloadManager:
         remaining = int(cached.get("daily_remaining") or 0) - 1
         self._quota = (stamp, {**cached, "daily_remaining": max(0, remaining)})
 
-    def local_tokens(self) -> set[str]:
-        """Book tokens we finished downloading ourselves and whose file is still on disk."""
-        found = set()
-        for row in store.fetch_downloads(self.db_path):
-            if row["status"] not in store.COMPLETED_STATUSES:
+    def local_matches(self, items, root=None) -> list[str]:
+        """Keys of the books whose file follows the ``标题 (作者)`` rule and is on disk.
+
+        Files that do not follow the naming rule do not count as downloaded, so books
+        fetched by another program stay unmarked here.
+        """
+        wanted = {}
+        for item in items or []:
+            key = str((item or {}).get("key") or "").strip()
+            title = str((item or {}).get("title") or "").strip()
+            if not key or not title:
                 continue
-            path_text = row.get("path") or ""
-            if not path_text or not Path(path_text).exists():
-                continue
-            token = book_token(row.get("book_url") or "")
-            if token:
-                found.add(token)
-        return found
+            stem = book_filename(title, (item or {}).get("authors"))
+            if stem:
+                wanted.setdefault(stem, []).append(key)
+        if not wanted:
+            return []
+        stems = self.local_stems(root)
+        return [key for stem, keys in wanted.items() if stem in stems for key in keys]
+
+    @staticmethod
+    def local_stems(root=None) -> set[str]:
+        """File names (without extension) present under ``root``, defaulting to the download directory."""
+        if root is None:
+            from zlibrary_async import ZlibClient
+
+            root = ZlibClient.resolve_download_dir(None)
+        directory = Path(root)
+        if not directory.is_dir():
+            return set()
+        return {path.stem for path in directory.rglob("*") if path.is_file()}
 
     async def snapshot(self) -> dict:
         records = store.fetch_downloads(self.db_path)
