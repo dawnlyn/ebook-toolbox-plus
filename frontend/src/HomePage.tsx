@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import CoverTile from './CoverTile';
 import DownloadBar from './DownloadBar';
 import { useDownloadedTokens } from './useDownloadedTokens';
+import { useLocalDownloads } from './useLocalDownloads';
 import { useSelection } from './useSelection';
 import { authorNames, bookKey, zlibRequest } from './api';
 import type { Book, ZlibDomain } from './api';
@@ -46,6 +47,7 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
   const [loadedDomain, setLoadedDomain] = useState<string | null>(null);
   const { selected, toggle, applyTo, invert, clear } = useSelection();
   const { tokens, reload } = useDownloadedTokens(domain, logged);
+  const local = useLocalDownloads();
 
   const tiles = useMemo(
     () =>
@@ -148,6 +150,7 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
 
   const refresh = () => {
     void reload();
+    void local.reload();
     if (source === 'search' && query.trim()) void runSearch(query, filters, mode, phrase);
     else void loadRecommended();
   };
@@ -277,6 +280,7 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
                 selected={selected.has(entry.key)}
                 onToggle={(next) => toggle(entry.key, next)}
                 downloaded={tokens.has(entry.key)}
+                local={local.tokens.has(entry.key)}
                 onOpen={() => book.url && onOpenBook(String(book.url))}
                 onAuthor={onAuthor}
               />

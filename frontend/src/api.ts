@@ -172,6 +172,13 @@ export async function fixDownloadNames(): Promise<ZlibEnvelope> {
   return zlibRequest('/api/zlib/downloads/fix-names', {}, { method: 'POST' });
 }
 
+/** 本机下完且文件仍在磁盘上的书籍 token。 */
+export async function fetchLocalDownloads(): Promise<string[]> {
+  const payload = await zlibRequest('/api/zlib/local-downloads');
+  if (!payload.ok) return [];
+  return (payload.tokens as string[]) ?? [];
+}
+
 export const STATUS_LABELS: Record<DownloadStatus, string> = {
   queued: '排队中',
   downloading: '下载中',

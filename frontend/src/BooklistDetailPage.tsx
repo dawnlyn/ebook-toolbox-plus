@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import CoverTile from './CoverTile';
 import DownloadBar from './DownloadBar';
 import { useDownloadedTokens } from './useDownloadedTokens';
+import { useLocalDownloads } from './useLocalDownloads';
 import { useSelection } from './useSelection';
 import { authorNames, bookKey, zlibRequest } from './api';
 import type { Book, ZlibDomain } from './api';
@@ -21,6 +22,7 @@ export default function BooklistDetailPage({ listUrl, domain, logged, onOpenBook
   const [busy, setBusy] = useState(false);
   const { selected, toggle, applyTo, invert, clear } = useSelection();
   const { tokens } = useDownloadedTokens(domain, logged);
+  const local = useLocalDownloads();
 
   const tiles = useMemo(
     () =>
@@ -123,6 +125,7 @@ export default function BooklistDetailPage({ listUrl, domain, logged, onOpenBook
                 selected={selected.has(entry.key)}
                 onToggle={(next) => toggle(entry.key, next)}
                 downloaded={tokens.has(entry.key)}
+                local={local.tokens.has(entry.key)}
                 onOpen={() => book.url && onOpenBook(String(book.url))}
                 onAuthor={onAuthor}
               />

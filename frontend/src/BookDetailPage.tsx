@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import CoverTile from './CoverTile';
 import { useDownloadedTokens } from './useDownloadedTokens';
+import { useLocalDownloads } from './useLocalDownloads';
 import { authorNames, queueDownloads, zlibRequest } from './api';
 import type { Book, ZlibDomain } from './api';
 
@@ -48,6 +49,7 @@ export default function BookDetailPage({ token, domain, logged, onAuthor }: Prop
   const [loadedDomain, setLoadedDomain] = useState<string | null>(null);
   const started = useRef(false);
   const { tokens } = useDownloadedTokens(domain, logged);
+  const local = useLocalDownloads();
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -158,7 +160,7 @@ export default function BookDetailPage({ token, domain, logged, onAuthor }: Prop
       {book ? (
         <>
           <div className="detail-top">
-            <CoverTile book={book} size="lg" showMeta={false} downloaded={tokens.has(token)} />
+            <CoverTile book={book} size="lg" showMeta={false} downloaded={tokens.has(token)} local={local.tokens.has(token)} />
             <div className="detail-lines">
               <div className="detail-line">
                 <span className="k">标题</span>

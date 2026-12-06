@@ -10,6 +10,7 @@ interface CoverTileProps {
   onOpen?: () => void;
   onAuthor?: (name: string) => void;
   downloaded?: boolean;
+  local?: boolean;
 }
 
 export default function CoverTile({
@@ -21,6 +22,7 @@ export default function CoverTile({
   onOpen,
   onAuthor,
   downloaded = false,
+  local = false,
 }: CoverTileProps) {
   const name = String(book.name ?? book.title ?? '(无标题)');
   const authors = authorNames(book);
@@ -57,6 +59,7 @@ export default function CoverTile({
           />
         ) : null}
         {downloaded ? <span className="cover-flag">已下载</span> : null}
+        {local ? <span className="cover-local">已本地下载</span> : null}
       </div>
 
       {showMeta ? (

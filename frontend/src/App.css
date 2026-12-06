@@ -646,6 +646,18 @@ button:disabled {
   font-weight: 600;
 }
 
+.cover-local {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  padding: 0.12rem 0.42rem;
+  border-radius: 999px;
+  background: rgba(96, 165, 250, 0.92);
+  color: #05182e;
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+
 .cover-name {
   font-size: 0.8rem;
   color: var(--text-primary);
@@ -746,6 +758,17 @@ button:disabled {
 
 .row .label:hover {
   color: var(--accent-color);
+}
+
+.row-local {
+  flex: none;
+  padding: 0.1rem 0.42rem;
+  border-radius: 999px;
+  background: rgba(96, 165, 250, 0.92);
+  color: #05182e;
+  font-size: 0.66rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .toolbar {

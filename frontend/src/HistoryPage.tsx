@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import DownloadBar from './DownloadBar';
 import { useSelection } from './useSelection';
-import { authorNames, queueDownloads, zlibRequest } from './api';
+import { authorNames, bookKey, queueDownloads, zlibRequest } from './api';
+import { useLocalDownloads } from './useLocalDownloads';
 import type { Book, ZlibDomain } from './api';
 
 interface Props {
@@ -31,6 +32,7 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
   const [exhausted, setExhausted] = useState(false);
   const [loadedDomain, setLoadedDomain] = useState<string | null>(null);
   const { selected, toggle, applyTo, invert } = useSelection();
+  const local = useLocalDownloads();
 
   const keyOf = (row: Book, index: number) => String(row.download_url ?? row.url ?? `row-${index}`);
 
@@ -50,6 +52,7 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
         setExhausted((history.items ?? []).length < PAGE_SIZE);
         if (!(history.items ?? []).length) setStatus('该条件下没有下载记录。');
       }
+      void local.reload();
     } finally {
       setBusy(false);
     }
@@ -132,6 +135,7 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
   };
 
   const stale = loadedDomain !== null && loadedDomain !== domain;
+  const localKeyOf = (row: Book) => bookKey(row);
 
   return (
     <section className="glass-panel" style={{ padding: '1.4rem' }}>
@@ -205,6 +209,7 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
                 <span className="label" title={String(row.name ?? '')} onClick={() => row.url && onOpenBook(String(row.url))}>
                   {String(row.name ?? '(无标题)')}
                 </span>
+                {local.tokens.has(localKeyOf(row)) ? <span className="row-local">已本地下载</span> : null}
                 <button
                   type="button"
                   style={{ padding: '0.25rem 0.6rem', fontSize: '0.74rem' }}
