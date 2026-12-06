@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { clearDownloads, fetchDownloads, formatBytes, formatStamp, progressPercent, STATUS_LABELS } from './api';
+import {
+  clearDownloads,
+  fetchDownloads,
+  formatBytes,
+  formatStamp,
+  progressPercent,
+  retryDownloads,
+  STATUS_LABELS,
+} from './api';
 import type { DownloadList, DownloadRecord } from './api';
 
 const POLL_MS = 1000;
@@ -66,6 +74,25 @@ export default function DownloadsPage({ logged, active }: Props) {
     }
   };
 
+  const failed = records.filter((record) => record.status === 'failed').length;
+
+  const retry = async () => {
+    setBusy(true);
+    try {
+      const payload = await retryDownloads();
+      if (payload.ok) {
+        setStatus(`已重新入队 ${Number(payload.retried ?? 0)} 项，临时文件已清除。`);
+      } else {
+        setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '重试失败'}`);
+      }
+      await load();
+    } catch (error) {
+      setStatus(`重试请求失败：${String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section className="glass-panel" style={{ padding: '1.4rem' }}>
       <div className="page-head">
@@ -73,6 +100,9 @@ export default function DownloadsPage({ logged, active }: Props) {
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           <button type="button" onClick={() => void load()} disabled={busy}>
             刷新
+          </button>
+          <button type="button" onClick={() => void retry()} disabled={busy || failed === 0}>
+            {failed ? `重新下载失败项（${failed}）` : '重新下载失败项'}
           </button>
           <button type="button" onClick={() => void clear()} disabled={busy || records.length === 0}>
             清除下载记录

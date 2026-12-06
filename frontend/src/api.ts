@@ -157,6 +157,10 @@ export async function clearDownloads(): Promise<ZlibEnvelope> {
   return zlibRequest('/api/zlib/downloads/clear', {}, { method: 'POST' });
 }
 
+export async function retryDownloads(): Promise<ZlibEnvelope> {
+  return zlibRequest('/api/zlib/downloads/retry', {}, { method: 'POST' });
+}
+
 export const STATUS_LABELS: Record<DownloadStatus, string> = {
   queued: '排队中',
   downloading: '下载中',
