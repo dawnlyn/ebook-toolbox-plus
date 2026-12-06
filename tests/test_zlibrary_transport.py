@@ -573,5 +573,30 @@ class RangedDownloadTests(unittest.TestCase):
         self.assertEqual(Path(outcome["path"]).name, "book.pdf")
 
 
+    def test_the_composite_transport_forwards_the_thread_count(self):
+        payload = b"q" * 120
+        session = RangeSession(payload)
+        transport = tr.Transport(proxies=None, session_factory=lambda: session)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "book.epub"
+            outcome = asyncio.run(transport.fetch_binary("https://z-library.sk/dl/x", target, threads=5))
+            self.assertEqual(target.read_bytes(), payload)
+            self.assertEqual(outcome["total"], len(payload))
+        asyncio.run(transport.close())
+        self.assertEqual(session.requests[0], "bytes=0-0")
+        self.assertEqual(len(session.requests), 6)
+
+    def test_the_composite_transport_keeps_single_stream_default(self):
+        payload = b"z" * 60
+        session = RangeSession(payload)
+        transport = tr.Transport(proxies=None, session_factory=lambda: session)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "book.epub"
+            outcome = asyncio.run(transport.fetch_binary("https://z-library.sk/dl/x", target))
+            self.assertEqual(target.read_bytes(), payload)
+        asyncio.run(transport.close())
+        self.assertEqual(session.requests, [None])
+
+
 if __name__ == "__main__":
     unittest.main()

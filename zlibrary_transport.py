@@ -522,9 +522,13 @@ class Transport:
         self.last_status = outcome.get("status")
         return outcome
 
-    async def fetch_binary(self, url: str, dest_path, timeout: float | None = None, on_progress=None) -> dict:
+    async def fetch_binary(
+        self, url: str, dest_path, timeout: float | None = None, on_progress=None, threads: int = 1
+    ) -> dict:
         """Write a file to disk; only the curl channel carries raw bytes."""
-        result = await self.curl.fetch_binary(url, dest_path, timeout=timeout, on_progress=on_progress)
+        result = await self.curl.fetch_binary(
+            url, dest_path, timeout=timeout, on_progress=on_progress, threads=threads
+        )
         self.last_status = self.curl.last_status
         self.waf_solved = self.curl.waf_solved
         return result
