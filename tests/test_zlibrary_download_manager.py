@@ -17,8 +17,10 @@ class FakeClient:
         self.calls = []
         self.inflight = 0
         self.peak = 0
+        self.limit_calls = 0
 
     async def get_limits(self):
+        self.limit_calls += 1
         return dict(self.limits)
 
     async def download_book(self, link, dest_dir=None, filename_hint="", on_progress=None):
@@ -240,6 +242,46 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[0]["status"], "failed")
         self.assertIn("配额", rows[0]["error"])
         self.assertEqual(list(self.target_dir.iterdir()), [])
+
+    async def test_large_batch_checks_the_quota_once_per_window(self):
+        client = FakeClient(self.target_dir, limits={"daily_remaining": 500})
+        tool = build_manager(self.root, client, limit=4)
+
+        await tool.enqueue([{"link": "https://z-library.sk/dl/%d" % n, "filename_hint": "n%d.epub" % n} for n in range(12)])
+        await tool.wait_all()
+        rows = store.fetch_downloads(tool.db_path)
+
+        self.assertEqual(client.limit_calls, 1)
+        self.assertEqual(len(rows), 12)
+        self.assertEqual([row for row in rows if row["status"] != "done"], [])
+
+    async def test_cached_counter_stops_the_queue_when_the_quota_runs_out(self):
+        client = FakeClient(self.target_dir, limits={"daily_remaining": 2})
+        tool = build_manager(self.root, client, limit=1)
+
+        await tool.enqueue([{"link": "https://z-library.sk/dl/%d" % n, "filename_hint": "n%d.epub" % n} for n in range(4)])
+        await tool.wait_all()
+        rows = store.fetch_downloads(tool.db_path)
+
+        self.assertEqual(client.limit_calls, 1)
+        self.assertEqual([row["status"] for row in rows], ["done", "done", "failed", "failed"])
+        self.assertIn("配额", rows[2]["error"])
+        self.assertEqual(len(list(self.target_dir.iterdir())), 2)
+
+    async def test_reused_file_does_not_spend_the_quota(self):
+        client = FakeClient(self.target_dir, results={"https://z-library.sk/dl/a": "reused"}, limits={"daily_remaining": 1})
+        tool = build_manager(self.root, client, limit=1)
+
+        await tool.enqueue([
+            {"link": "https://z-library.sk/dl/a", "filename_hint": "a.epub"},
+            {"link": "https://z-library.sk/dl/b", "filename_hint": "b.epub"},
+        ])
+        await tool.wait_all()
+        rows = store.fetch_downloads(tool.db_path)
+
+        self.assertEqual(rows[0]["status"], "reused")
+        self.assertEqual(rows[1]["status"], "done")
+        self.assertEqual(client.limit_calls, 1)
 
     async def test_reused_download_is_marked_reused(self):
         client = FakeClient(self.target_dir, results={"https://z-library.sk/dl/a": "reused"})

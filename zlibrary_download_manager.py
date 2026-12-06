@@ -19,6 +19,7 @@ from zlibrary_async_const import DOMAIN_CHOICES, ZlibConfigError
 
 ALLOWED_DL_PREFIX = "/dl/"
 MAX_ERROR_LENGTH = 300
+QUOTA_CACHE_SECONDS = 60.0
 
 
 def posix_path(value) -> str:
@@ -70,6 +71,7 @@ class DownloadManager:
         self._semaphore = asyncio.Semaphore(self.limit)
         self._live: dict[int, dict] = {}
         self._tasks: set = set()
+        self._quota = (0.0, None)
         self.mark_interrupted()
 
     def mark_interrupted(self) -> int:
@@ -196,6 +198,8 @@ class DownloadManager:
                         on_progress=lambda done, total: self._progress(state, done, total),
                     )
                     written = int(outcome.get("bytes") or 0)
+                    if not outcome.get("reused"):
+                        self._spend_quota()
                     store.update_download(
                         self.db_path,
                         record_id,
@@ -229,13 +233,28 @@ class DownloadManager:
         if total:
             state["total"] = int(total)
 
-    @staticmethod
-    async def _quota_exhausted(client) -> bool:
+    async def _quota_exhausted(self, client) -> bool:
+        """Read the daily quota at most once per window and count spendings locally.
+
+        A batch of a thousand tasks must not turn into a thousand profile requests.
+        """
+        now = asyncio.get_running_loop().time()
+        stamp, cached = self._quota
+        if cached is not None and now - stamp < QUOTA_CACHE_SECONDS:
+            return int(cached.get("daily_remaining") or 0) <= 0
         try:
             limits = await client.get_limits()
         except Exception:
             return False
+        self._quota = (now, limits)
         return int(limits.get("daily_remaining") or 0) <= 0
+
+    def _spend_quota(self) -> None:
+        stamp, cached = self._quota
+        if cached is None:
+            return
+        remaining = int(cached.get("daily_remaining") or 0) - 1
+        self._quota = (stamp, {**cached, "daily_remaining": max(0, remaining)})
 
     async def snapshot(self) -> dict:
         records = store.fetch_downloads(self.db_path)
