@@ -72,7 +72,7 @@ class DownloadManager:
         self.limit = clamp_concurrency(limit)
         self._semaphore = asyncio.Semaphore(self.limit)
         self._live: dict[int, dict] = {}
-        self._tasks: set = set()
+        self._tasks: dict[int, asyncio.Task] = {}
         self._quota = (0.0, None)
         self.mark_interrupted()
 
@@ -128,8 +128,8 @@ class DownloadManager:
 
     def _spawn(self, record_id: int, link: str, hint: str, subdir: str, domain) -> None:
         task = asyncio.create_task(self._run(record_id, link, hint, subdir, domain))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._tasks[record_id] = task
+        task.add_done_callback(lambda finished, key=record_id: self._tasks.pop(key, None))
 
     async def retry_failed(self) -> dict:
         """Re-run every failed record: drop its temp file, reset the row, queue it again."""
@@ -137,29 +137,62 @@ class DownloadManager:
         if not rows:
             return {"retried": 0, "ids": []}
 
+        ids = []
+        for row in rows:
+            ids.append(await self._retry_row(row))
+        return {"retried": len(ids), "ids": ids}
+
+    async def retry_record(self, record_id: int) -> dict:
+        """Re-run one failed record; other rows are untouched."""
+        row = next(
+            (item for item in store.fetch_downloads(self.db_path) if item["id"] == record_id),
+            None,
+        )
+        if row is None:
+            raise ZlibConfigError(f"没有编号为 {record_id} 的下载记录")
+        if row["status"] != "failed":
+            raise ZlibConfigError(f"编号 {record_id} 当前是 {row['status']}，只有失败的记录可以重试")
+
+        await self._retry_row(row)
+        return {"retried": 1, "ids": [record_id]}
+
+    async def _retry_row(self, row: dict) -> int:
         base = None
         try:
-            client = await self._resolve_client(rows[0].get("domain") or None)
+            client = await self._resolve_client(row.get("domain") or None)
             base = client.download_dir
         except Exception:
             base = None
 
-        ids = []
-        for row in rows:
-            self._drop_temp_file(row, base)
-            store.update_download(
-                self.db_path,
-                row["id"],
-                status="queued",
-                path="",
-                bytes_done=0,
-                bytes_total=0,
-                error="",
-                finished_at="",
-            )
-            self._spawn(row["id"], row["link"], row["name"], "", row.get("domain") or "")
-            ids.append(row["id"])
-        return {"retried": len(ids), "ids": ids}
+        self._drop_temp_file(row, base)
+        store.update_download(
+            self.db_path,
+            row["id"],
+            status="queued",
+            path="",
+            bytes_done=0,
+            bytes_total=0,
+            error="",
+            finished_at="",
+        )
+        self._spawn(row["id"], row["link"], row["name"], "", row.get("domain") or "")
+        return row["id"]
+
+    async def stop(self, record_id: int | None = None) -> dict:
+        """Cancel running and queued tasks; a cancelled row keeps no progress.
+
+        ``record_id`` narrows the stop to one row, otherwise every live task goes.
+        """
+        if record_id is not None and record_id not in self._tasks:
+            raise ZlibConfigError(f"编号 {record_id} 已经不在下载队列里")
+
+        ids = [key for key in self._tasks.keys() if record_id is None or key == record_id]
+        targets = [self._tasks[key] for key in ids]
+        for task in targets:
+            task.cancel()
+        if targets:
+            await asyncio.gather(*targets, return_exceptions=True)
+        return {"stopped": len(ids), "ids": ids}
 
     @staticmethod
     def _drop_temp_file(row: dict, base) -> None:
@@ -225,7 +258,13 @@ class DownloadManager:
         except asyncio.CancelledError:
             self._live.pop(record_id, None)
             store.update_download(
-                self.db_path, record_id, status="failed", error="任务已取消", finished_at=_stamp()
+                self.db_path,
+                record_id,
+                status="failed",
+                bytes_done=0,
+                bytes_total=0,
+                error="已停止下载（不保留进度）",
+                finished_at=_stamp(),
             )
             raise
 
@@ -297,11 +336,11 @@ class DownloadManager:
     async def wait_all(self) -> None:
         """Await every queued task; used by the tests and by shutdown."""
         while self._tasks:
-            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+            await asyncio.gather(*list(self._tasks.values()), return_exceptions=True)
 
     async def shutdown(self) -> None:
         """Cancel whatever is still pending; each task records its own cancellation."""
-        tasks = list(self._tasks)
+        tasks = list(self._tasks.values())
         for task in tasks:
             task.cancel()
         if tasks:

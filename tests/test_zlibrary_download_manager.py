@@ -426,5 +426,130 @@ async def _failing_resolver(domain):
     raise RuntimeError("未登录")
 
 
+class HangingClient(FakeClient):
+    """下载卡在传输中，直到测试放行或取消。"""
+
+    def __init__(self, root):
+        super().__init__(root)
+        self.gate = asyncio.Event()
+        self.cancelled = []
+
+    async def download_book(self, link, dest_dir=None, filename_hint="", on_progress=None):
+        self.inflight += 1
+        self.peak = max(self.peak, self.inflight)
+        try:
+            if on_progress:
+                on_progress(1000, 4000)
+            await self.gate.wait()
+            target = Path(dest_dir) / filename_hint
+            target.write_bytes(b"x" * 4000)
+            return {"path": str(target), "bytes": 4000, "total": 4000, "reused": False}
+        except asyncio.CancelledError:
+            self.cancelled.append(link)
+            raise
+        finally:
+            self.inflight -= 1
+
+
+class StopRetryTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.root = Path(self._temp.name)
+        self.target_dir = self.root / "books"
+        self.target_dir.mkdir()
+
+    def tearDown(self):
+        self._temp.cleanup()
+
+    async def wait_for_inflight(self, client, count):
+        deadline = time.monotonic() + 5
+        while client.inflight < count and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+
+    async def test_stop_all_cancels_running_and_queued_without_progress(self):
+        client = HangingClient(self.target_dir)
+        tool = build_manager(self.root, client, limit=2)
+
+        await tool.enqueue([
+            {"link": "https://z-library.sk/dl/1", "filename_hint": "n1.epub"},
+            {"link": "https://z-library.sk/dl/2", "filename_hint": "n2.epub"},
+            {"link": "https://z-library.sk/dl/3", "filename_hint": "n3.epub"},
+        ])
+        await self.wait_for_inflight(client, 2)
+
+        result = await tool.stop()
+        rows = store.fetch_downloads(tool.db_path)
+
+        self.assertEqual(result["stopped"], 3)
+        self.assertEqual(len(client.cancelled), 2)
+        self.assertEqual({row["status"] for row in rows}, {"failed"})
+        self.assertEqual({row["bytes_done"] for row in rows}, {0})
+        self.assertEqual({row["bytes_total"] for row in rows}, {0})
+        self.assertEqual({row["error"] for row in rows}, {"已停止下载（不保留进度）"})
+        self.assertEqual((await tool.snapshot())["running"], 0)
+        # 半途而废的字节既不留正式文件也不留 .part
+        self.assertEqual(list(self.target_dir.iterdir()), [])
+
+    async def test_stop_one_leaves_the_other_tasks_running(self):
+        client = HangingClient(self.target_dir)
+        tool = build_manager(self.root, client, limit=2)
+
+        ids = await tool.enqueue([
+            {"link": "https://z-library.sk/dl/1", "filename_hint": "n1.epub"},
+            {"link": "https://z-library.sk/dl/2", "filename_hint": "n2.epub"},
+        ])
+        await self.wait_for_inflight(client, 2)
+
+        result = await tool.stop(ids[0])
+        rows = {row["id"]: row for row in store.fetch_downloads(tool.db_path)}
+
+        self.assertEqual(result, {"stopped": 1, "ids": [ids[0]]})
+        self.assertEqual(rows[ids[0]]["status"], "failed")
+        self.assertEqual(rows[ids[1]]["status"], "downloading")
+        self.assertEqual(client.inflight, 1)
+
+        await tool.stop()
+
+    async def test_stop_rejects_an_id_that_is_not_in_the_queue(self):
+        client = HangingClient(self.target_dir)
+        tool = build_manager(self.root, client, limit=2)
+
+        with self.assertRaises(ZlibConfigError):
+            await tool.stop(4242)
+
+    async def test_retry_record_reruns_only_the_given_failure(self):
+        client = FakeClient(self.target_dir, results={"https://z-library.sk/dl/bad": "boom"})
+        tool = build_manager(self.root, client, limit=2)
+
+        await tool.enqueue([
+            {"link": "https://z-library.sk/dl/bad", "filename_hint": "bad.epub"},
+            {"link": "https://z-library.sk/dl/good", "filename_hint": "good.epub"},
+        ])
+        await tool.wait_all()
+        bad_id = next(row["id"] for row in store.fetch_downloads(tool.db_path) if row["status"] == "failed")
+        client.results.pop("https://z-library.sk/dl/bad")
+
+        result = await tool.retry_record(bad_id)
+        await tool.wait_all()
+        rows = {row["id"]: row for row in store.fetch_downloads(tool.db_path)}
+
+        self.assertEqual(result, {"retried": 1, "ids": [bad_id]})
+        self.assertEqual(rows[bad_id]["status"], "done")
+        self.assertEqual(rows[bad_id]["error"], "")
+        self.assertEqual([row["status"] for row in rows.values()].count("done"), 2)
+
+    async def test_retry_record_refuses_finished_rows_and_unknown_ids(self):
+        client = FakeClient(self.target_dir)
+        tool = build_manager(self.root, client, limit=2)
+        await tool.enqueue([{"link": "https://z-library.sk/dl/a", "filename_hint": "a.epub"}])
+        await tool.wait_all()
+        done_id = store.fetch_downloads(tool.db_path)[0]["id"]
+
+        with self.assertRaises(ZlibConfigError):
+            await tool.retry_record(done_id)
+        with self.assertRaises(ZlibConfigError):
+            await tool.retry_record(99999)
+
+
 if __name__ == "__main__":
     unittest.main()

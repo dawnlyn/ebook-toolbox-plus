@@ -542,9 +542,29 @@ async def zlib_downloads_clear(request: Request):
 
 
 @app.post("/api/zlib/downloads/retry")
-async def zlib_downloads_retry(request: Request):
+async def zlib_downloads_retry(request: Request, payload: dict = None):
+    record_id = (payload or {}).get("id")
+    manager = _download_manager(request)
     try:
-        result = await _download_manager(request).retry_failed()
+        if record_id:
+            result = await manager.retry_record(int(record_id))
+        else:
+            result = await manager.retry_failed()
+    except (TypeError, ValueError):
+        return zlib_failure(ZlibConfigError(f"id 需要是编号：{record_id!r}"))
+    except Exception as exc:
+        return zlib_failure(exc)
+    return {"ok": True, **result}
+
+
+@app.post("/api/zlib/downloads/stop")
+async def zlib_downloads_stop(request: Request, payload: dict = None):
+    record_id = (payload or {}).get("id")
+    manager = _download_manager(request)
+    try:
+        result = await manager.stop(None if not record_id else int(record_id))
+    except (TypeError, ValueError):
+        return zlib_failure(ZlibConfigError(f"id 需要是编号：{record_id!r}"))
     except Exception as exc:
         return zlib_failure(exc)
     return {"ok": True, **result}
