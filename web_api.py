@@ -369,6 +369,15 @@ def get_scripts():
                 {"key": "target_dir", "label": "EPUB 所在目录", "default": "K:\\Downloads", "tooltip": "扫描该目录下的 .epub 文件。只处理样式表里带 img.singlePage 固定像素盒子的书，普通文字 EPUB 会自动跳过。"},
                 {"key": "recursive", "label": "包含子目录", "type": "checkbox", "default": "false", "tooltip": "勾选后连同子目录一起扫描。已存在同名 .fixed.epub 的文件会被跳过。"},
             ]
+        },
+        {
+            "id": "azw3_to_image_epub",
+            "name": "AZW3 整页图片转 EPUB",
+            "description": "处理文本记录解压失败、书页只以整页 JPEG 存在的 Kindle AZW3/MOBI：按 PalmDB 记录表取出页图，重建每页一图的 EPUB 3（含封面与目录），输出「标题 (作者).epub」，源文件不改动。",
+            "params": [
+                {"key": "target_dir", "label": "AZW3 所在目录", "default": "K:\\Downloads", "tooltip": "扫描该目录下的 .azw3/.mobi/.prc 文件。文本能正常解压或没有图片记录的书会跳过并说明原因。"},
+                {"key": "recursive", "label": "包含子目录", "type": "checkbox", "default": "false", "tooltip": "勾选后连同子目录一起扫描。已存在同名输出文件的书会被跳过。"},
+            ]
         }
     ]
 
@@ -828,6 +837,26 @@ async def run_script_websocket(websocket: WebSocket, script_id: str):
             print("开始执行: 纯图片 EPUB 版式修复...")
             try:
                 fix_image_epubs(target_dirs=[Path(target_dir)], recursive={recursive})
+            except Exception as e:
+                print(f"发生异常: {{e}}")
+        """)
+    elif script_id == "azw3_to_image_epub":
+        target_dir = params.get("target_dir", "").replace("\\", "\\\\")
+        recursive = params.get("recursive", "false") == "true"
+        if not target_dir:
+            await websocket.send_text("错误：请填写 AZW3 所在目录(target_dir)！\n")
+            await websocket.close()
+            return
+
+        script_code = preamble + dedent(f"""\
+            from pathlib import Path
+            from azw3_to_image_epub import azw3_to_image_epubs
+
+            target_dir = r"{target_dir}"
+
+            print("开始执行: AZW3 整页图片转 EPUB...")
+            try:
+                azw3_to_image_epubs(target_dirs=[Path(target_dir)], recursive={recursive})
             except Exception as e:
                 print(f"发生异常: {{e}}")
         """)
