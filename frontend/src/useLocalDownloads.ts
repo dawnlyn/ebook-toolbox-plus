@@ -1,32 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchLocalDownloads } from './api';
+import { useCallback, useState } from 'react';
+import { checkLocalDownloads } from './api';
+import type { LocalCheckItem } from './api';
 
-/** 本机下载记录里已下完且文件仍在磁盘上的书籍 token，与站点下载历史互不影响。 */
+/**
+ * 本机是否已有这本书：按「标题 (作者)」命名规则在下载目录里找文件，
+ * 名字不符合规则的文件不算已下载。与顶栏的站点下载历史互不影响。
+ */
 export function useLocalDownloads() {
-  const [tokens, setTokens] = useState<Set<string>>(() => new Set<string>());
-  const started = useRef<boolean>(false);
+  const [keys, setKeys] = useState<Set<string>>(() => new Set<string>());
 
-  const reload = useCallback(async () => {
-    try {
-      setTokens(new Set(await fetchLocalDownloads()));
-    } catch {
-      // 读取失败时保留上一次结果，不把它冲成空集
-    }
+  const mark = useCallback(async (items: LocalCheckItem[]) => {
+    const list = items.filter((item) => item.key && item.title);
+    if (!list.length) return;
+    const found = await checkLocalDownloads(list);
+    setKeys((prev) => {
+      const next = new Set(prev);
+      list.forEach((item) => next.delete(item.key));
+      found.forEach((key) => next.add(key));
+      return next;
+    });
   }, []);
 
-  useEffect(() => {
-    if (started.current) return undefined;
-    started.current = true;
-    let alive = true;
-    // 推迟到微任务，避免在 effect 同步阶段改状态造成级联渲染
-    queueMicrotask(() => {
-      if (alive) void reload();
-    });
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reload]);
-
-  return { tokens, reload };
+  return { keys, mark };
 }

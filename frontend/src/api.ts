@@ -172,11 +172,18 @@ export async function fixDownloadNames(): Promise<ZlibEnvelope> {
   return zlibRequest('/api/zlib/downloads/fix-names', {}, { method: 'POST' });
 }
 
-/** 本机下完且文件仍在磁盘上的书籍 token。 */
-export async function fetchLocalDownloads(): Promise<string[]> {
-  const payload = await zlibRequest('/api/zlib/local-downloads');
+export interface LocalCheckItem {
+  key: string;
+  title: string;
+  authors: string[];
+}
+
+/** 后端按「标题 (作者)」规则在本机下载目录里查文件，返回命中项的 key。 */
+export async function checkLocalDownloads(items: LocalCheckItem[]): Promise<string[]> {
+  if (!items.length) return [];
+  const payload = await zlibRequest('/api/zlib/local-downloads', {}, { method: 'POST', body: JSON.stringify({ items }) });
   if (!payload.ok) return [];
-  return (payload.tokens as string[]) ?? [];
+  return (payload.keys as string[]) ?? [];
 }
 
 export const STATUS_LABELS: Record<DownloadStatus, string> = {

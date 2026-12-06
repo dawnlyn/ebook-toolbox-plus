@@ -51,6 +51,20 @@ export default function BookDetailPage({ token, domain, logged, onAuthor }: Prop
   const { tokens } = useDownloadedTokens(domain, logged);
   const local = useLocalDownloads();
 
+  useEffect(() => {
+    const title = book ? String(book.name ?? book.title ?? '') : '';
+    if (!token || !title) return undefined;
+    let alive = true;
+    // 推迟到微任务，避免在 effect 同步阶段改状态造成级联渲染
+    queueMicrotask(() => {
+      if (alive) void local.mark([{ key: token, title, authors: authorNames(book as Book) }]);
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, book]);
+
   const load = useCallback(async () => {
     setBusy(true);
     try {
@@ -160,7 +174,7 @@ export default function BookDetailPage({ token, domain, logged, onAuthor }: Prop
       {book ? (
         <>
           <div className="detail-top">
-            <CoverTile book={book} size="lg" showMeta={false} downloaded={tokens.has(token)} local={local.tokens.has(token)} />
+            <CoverTile book={book} size="lg" showMeta={false} downloaded={tokens.has(token)} local={local.keys.has(token)} />
             <div className="detail-lines">
               <div className="detail-line">
                 <span className="k">标题</span>

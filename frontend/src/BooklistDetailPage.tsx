@@ -18,6 +18,8 @@ interface Props {
 export default function BooklistDetailPage({ listUrl, domain, logged, onOpenBook, onAuthor }: Props) {
   const [books, setBooks] = useState<Book[]>([]);
   const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(0);
+  const [exhausted, setExhausted] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { selected, toggle, applyTo, invert, clear } = useSelection();
@@ -45,40 +47,85 @@ export default function BooklistDetailPage({ listUrl, domain, logged, onOpenBook
   const [loadedDomain, setLoadedDomain] = useState<string | null>(null);
   const startedFor = useRef<string | null>(null);
 
-  const load = useCallback(async () => {
-    setBusy(true);
-    try {
-      const payload = await zlibRequest('/api/zlib/booklists/books', { list_url: listUrl, page, domain });
-      if (payload.ok) {
-        setBooks(payload.items ?? []);
-        setLoadedDomain(domain);
-        clear();
-        setStatus(payload.items?.length ? null : '该书单暂时没有可显示的内容。');
-      } else {
-        setBooks([]);
-        clear();
-        setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '读取失败'}`);
+  const load = useCallback(
+    async (target: number, append: boolean) => {
+      setBusy(true);
+      try {
+        const payload = await zlibRequest('/api/zlib/booklists/books', { list_url: listUrl, page: target, domain });
+        if (payload.ok) {
+          const items = (payload.items ?? []) as Book[];
+          setBooks((prev) => (append ? prev.concat(items) : items));
+          setLoadedDomain(domain);
+          if (!append) clear();
+          setPage(target);
+          const total = Number(payload.total ?? 0) || 0;
+          setPages(total);
+          setExhausted(total > 0 ? target >= total : items.length === 0);
+          setStatus(
+            items.length
+              ? append
+                ? `已追加 ${items.length} 条。`
+                : null
+              : append
+                ? '已经没有下一页了。'
+                : '该书单暂时没有可显示的内容。'
+          );
+        } else {
+          if (!append) {
+            setBooks([]);
+            clear();
+          }
+          setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '读取失败'}`);
+        }
+      } finally {
+        setBusy(false);
       }
-    } finally {
-      setBusy(false);
-    }
-  }, [listUrl, page, domain, clear]);
+    },
+    [listUrl, domain, clear]
+  );
 
   useEffect(() => {
     if (!logged || !listUrl) return undefined;
-    // 翻页是按钮驱动的，允许重新获取；换站点不算触发条件
-    const marker = `${listUrl}|${page}`;
+    // 只在换了书单或换站点后自动取第一页，追加靠「加载下一页」按钮
+    const marker = `${listUrl}|${domain}`;
     if (startedFor.current === marker) return undefined;
     startedFor.current = marker;
     let alive = true;
     // 推迟到微任务，避免在 effect 同步阶段改状态造成级联渲染
     queueMicrotask(() => {
-      if (alive) void load();
+      if (alive) void load(1, false);
     });
     return () => {
       alive = false;
     };
-  }, [logged, listUrl, page, load]);
+  }, [logged, listUrl, domain, load]);
+
+  const localSelected = useMemo(
+    () => Array.from(selected).filter((key) => local.keys.has(key)),
+    [selected, local.keys]
+  );
+
+  const dropLocal = () => {
+    applyTo(localSelected, false);
+    setStatus(`已取消 ${localSelected.length} 项已本地下载书籍的勾选。`);
+  };
+
+  const wallKeys = tiles.map((tile) => tile.entry.key).join('|');
+
+  useEffect(() => {
+    if (!wallKeys) return undefined;
+    let alive = true;
+    // 推迟到微任务，避免在 effect 同步阶段改状态造成级联渲染
+    queueMicrotask(() => {
+      if (alive) {
+        void local.mark(tiles.map(({ entry }) => ({ key: entry.key, title: entry.name, authors: entry.authors })));
+      }
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wallKeys]);
 
   const stale = loadedDomain !== null && loadedDomain !== domain;
 
@@ -87,15 +134,14 @@ export default function BooklistDetailPage({ listUrl, domain, logged, onOpenBook
       <div className="page-head">
         <h2>书单详情</h2>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <button type="button" onClick={() => setPage((value) => Math.max(1, value - 1))} disabled={page <= 1 || busy}>
-            上一页
+          <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+            已加载 {books.length} 本{pages ? ` / 共 ${pages} 页` : ''}
+          </span>
+          <button type="button" onClick={() => void load(1, false)} disabled={busy || !listUrl}>
+            {busy ? '读取中…' : '刷新（只取第一页）'}
           </button>
-          <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>第 {page} 页</span>
-          <button type="button" onClick={() => setPage((value) => value + 1)} disabled={busy || books.length === 0}>
-            下一页
-          </button>
-          <button type="button" onClick={() => void load()} disabled={busy || !listUrl}>
-            刷新
+          <button type="button" onClick={dropLocal} disabled={!localSelected.length}>
+            {localSelected.length ? `不勾选已本地下载（${localSelected.length}）` : '不勾选已本地下载'}
           </button>
         </div>
       </div>
@@ -125,12 +171,23 @@ export default function BooklistDetailPage({ listUrl, domain, logged, onOpenBook
                 selected={selected.has(entry.key)}
                 onToggle={(next) => toggle(entry.key, next)}
                 downloaded={tokens.has(entry.key)}
-                local={local.tokens.has(entry.key)}
+                local={local.keys.has(entry.key)}
                 onOpen={() => book.url && onOpenBook(String(book.url))}
                 onAuthor={onAuthor}
               />
             ))}
           </div>
+          {!exhausted ? (
+            <div style={{ textAlign: 'center', padding: '1rem' }}>
+              <button type="button" onClick={() => void load(page + 1, true)} disabled={busy}>
+                {busy ? '加载中…' : `加载下一页（第 ${page + 1} 页）`}
+              </button>
+            </div>
+          ) : (
+            <div style={{ textAlign: 'center', padding: '0.8rem', fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+              已加载全部 {books.length} 本
+            </div>
+          )}
         </>
       ) : null}
     </section>

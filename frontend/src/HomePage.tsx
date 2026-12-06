@@ -146,11 +146,27 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [logged]);
 
+  const wallKeys = tiles.map((tile) => tile.entry.key).join('|');
+
+  useEffect(() => {
+    if (!wallKeys) return undefined;
+    let alive = true;
+    // 推迟到微任务，避免在 effect 同步阶段改状态造成级联渲染
+    queueMicrotask(() => {
+      if (alive) {
+        void local.mark(tiles.map(({ entry }) => ({ key: entry.key, title: entry.name, authors: entry.authors })));
+      }
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wallKeys]);
+
   const stale = loadedDomain !== null && loadedDomain !== domain;
 
   const refresh = () => {
     void reload();
-    void local.reload();
     if (source === 'search' && query.trim()) void runSearch(query, filters, mode, phrase);
     else void loadRecommended();
   };
@@ -280,7 +296,7 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
                 selected={selected.has(entry.key)}
                 onToggle={(next) => toggle(entry.key, next)}
                 downloaded={tokens.has(entry.key)}
-                local={local.tokens.has(entry.key)}
+                local={local.keys.has(entry.key)}
                 onOpen={() => book.url && onOpenBook(String(book.url))}
                 onAuthor={onAuthor}
               />

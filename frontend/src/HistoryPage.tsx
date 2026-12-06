@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import DownloadBar from './DownloadBar';
 import { useSelection } from './useSelection';
-import { authorNames, bookKey, queueDownloads, zlibRequest } from './api';
+import { authorNames, queueDownloads, zlibRequest } from './api';
 import { useLocalDownloads } from './useLocalDownloads';
 import type { Book, ZlibDomain } from './api';
 
@@ -52,7 +52,6 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
         setExhausted((history.items ?? []).length < PAGE_SIZE);
         if (!(history.items ?? []).length) setStatus('该条件下没有下载记录。');
       }
-      void local.reload();
     } finally {
       setBusy(false);
     }
@@ -134,8 +133,34 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
     );
   };
 
+  const wallKeys = entries.map((entry) => entry.key).join('|');
+
+  useEffect(() => {
+    if (!wallKeys) return undefined;
+    let alive = true;
+    // 推迟到微任务，避免在 effect 同步阶段改状态造成级联渲染
+    queueMicrotask(() => {
+      if (alive) {
+        void local.mark(entries.map((entry) => ({ key: entry.key, title: entry.name, authors: entry.authors })));
+      }
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wallKeys]);
+
+  const localSelected = useMemo(
+    () => Array.from(selected).filter((key) => local.keys.has(key)),
+    [selected, local.keys]
+  );
+
+  const dropLocal = () => {
+    applyTo(localSelected, false);
+    setStatus(`已取消 ${localSelected.length} 项已本地下载书籍的勾选。`);
+  };
+
   const stale = loadedDomain !== null && loadedDomain !== domain;
-  const localKeyOf = (row: Book) => bookKey(row);
 
   return (
     <section className="glass-panel" style={{ padding: '1.4rem' }}>
@@ -171,6 +196,9 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
           disabled={busy}
         >
           清空日期
+        </button>
+        <button type="button" onClick={dropLocal} disabled={!localSelected.length}>
+          {localSelected.length ? `不勾选已本地下载（${localSelected.length}）` : '不勾选已本地下载'}
         </button>
       </div>
 
@@ -209,7 +237,7 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
                 <span className="label" title={String(row.name ?? '')} onClick={() => row.url && onOpenBook(String(row.url))}>
                   {String(row.name ?? '(无标题)')}
                 </span>
-                {local.tokens.has(localKeyOf(row)) ? <span className="row-local">已本地下载</span> : null}
+                {local.keys.has(key) ? <span className="row-local">已本地下载</span> : null}
                 <button
                   type="button"
                   style={{ padding: '0.25rem 0.6rem', fontSize: '0.74rem' }}
