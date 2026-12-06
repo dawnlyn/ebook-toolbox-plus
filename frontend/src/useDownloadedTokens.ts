@@ -8,7 +8,7 @@ const MAX_PAGES = 3;
 /** Book tokens present in the recent download history, used to badge cover tiles. */
 export function useDownloadedTokens(domain: ZlibDomain, logged: boolean) {
   const [tokens, setTokens] = useState<Set<string>>(() => new Set<string>());
-  const started = useRef<string | null>(null);
+  const started = useRef<boolean>(false);
 
   const reload = useCallback(async () => {
     const found = new Set<string>();
