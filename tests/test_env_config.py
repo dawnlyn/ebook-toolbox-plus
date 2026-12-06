@@ -151,7 +151,7 @@ class EnvConfigTests(unittest.TestCase):
 
     def test_download_concurrency_is_read_and_clamped(self):
         module = load_module("env_config", REPO_ROOT / "env_config.py")
-        for raw, expected in (("12", 12), ("1", 1), ("100", 100), ("0", 1), ("-3", 1), ("500", 100), ("abc", 5), ("", 5)):
+        for raw, expected in (("4", 4), ("1", 1), ("10", 10), ("0", 1), ("-3", 1), ("500", 10), ("abc", 5), ("", 5)):
             with tempfile.TemporaryDirectory() as temp_dir:
                 env_path = Path(temp_dir) / ".env"
                 env_path.write_text("ZLIBRARY_DOWNLOAD_CONCURRENCY=%s\n" % raw, encoding="utf-8")
@@ -162,7 +162,7 @@ class EnvConfigTests(unittest.TestCase):
         module = load_module("env_config", REPO_ROOT / "env_config.py")
         self.assertEqual(module.clamp_concurrency("7"), 7)
         self.assertEqual(module.clamp_concurrency(None), 5)
-        self.assertEqual(module.clamp_concurrency(200), 100)
+        self.assertEqual(module.clamp_concurrency(200), 10)
 
     def test_download_threads_defaults_to_sixteen(self):
         module = load_module("env_config", REPO_ROOT / "env_config.py")

@@ -14,7 +14,7 @@ interface ServerConfig {
 }
 
 const CONMIN = 1;
-const CONMAX = 100;
+const CONMAX = 10;
 const THMIN = 1;
 const THMAX = 32;
 

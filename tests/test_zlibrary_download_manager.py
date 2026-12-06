@@ -281,7 +281,8 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
     async def test_limit_is_clamped(self):
         client = FakeClient(self.target_dir)
         tool = build_manager(self.root, client, limit=999)
-        self.assertEqual(tool.limit, 100)
+        self.assertEqual(tool.limit, env_config.DOWNLOAD_CONCURRENCY_MAX)
+        self.assertEqual(tool.limit, 10)
         self.assertEqual(tool.set_limit(0), 1)
         self.assertEqual(tool.set_limit("nope"), 5)
 
