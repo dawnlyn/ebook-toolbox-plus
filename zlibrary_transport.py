@@ -34,7 +34,7 @@ import zlibrary_diamwall as diamwall
 WAF_RETRY_STATUSES = (503,)
 BROWSER_STATUSES = (513, 517)
 CHUNK_SIZE = 1 << 16
-RANGE_HEAD_WINDOW = 1 << 20
+IDENTITY_HEADERS = {"Accept-Encoding": "identity"}
 
 
 def build_proxies(proxies) -> dict | None:
@@ -200,7 +200,7 @@ class CurlTransport:
         if int(threads or 1) > 1:
             return await self._fetch_ranged(session, url, dest, host, budget, int(threads), on_progress)
 
-        response = await self._open(session, url, host, None, budget)
+        response = await self._open(session, url, host, IDENTITY_HEADERS, budget)
 
         status = getattr(response, "status_code", None)
         self.last_status = status
@@ -255,79 +255,53 @@ class CurlTransport:
             "transport": self.name,
         }
 
-    async def _fetch_head(self, session, url: str, host: str, timeout) -> tuple[bytes, int, dict]:
-        """Fetch the first real byte window; its ``Content-Range`` carries the whole size.
+    async def _fetch_ranged(self, session, url: str, dest: Path, host: str, timeout, threads: int, on_progress) -> dict:
+        """Assemble ``dest`` over ``threads`` connections, the way a download manager does.
 
-        The window is requested the way a download manager does — a genuine span such as
-        ``bytes=0-1048575``. A degenerate ``bytes=0-0`` probe is what this site's front
-        layer answers with HTTP 416, so the head doubles as the start of the file.
+        The first connection carries no ``Range``: following the entry's redirect is what
+        yields the file's real address and size, and its body is kept as the first span.
+        The remaining spans are requested against that resolved address, because the entry
+        route ignores the header and answers HTTP 416.
         """
-        window = int(RANGE_HEAD_WINDOW)
-        response = await self._open(session, url, host, {"Range": "bytes=0-%d" % (window - 1)}, timeout)
+        response = await self._open(session, url, host, IDENTITY_HEADERS, timeout)
+        opened = True
+        state = {"done": 0}
+        temp = None
         try:
             status = getattr(response, "status_code", None)
             self.last_status = status
             headers = getattr(response, "headers", None) or {}
-            span = headers_get(headers, "content-range")
-            total = content_range_total(span)
-            if status != 206 or total <= 0:
+            content_type = headers_get(headers, "content-type")
+            suggested = content_disposition_filename(headers)
+            total = _content_length(headers) or content_range_total(headers_get(headers, "content-range"))
+            final = response_url(response) or url
+            if status not in (200, 206) or total <= 0:
                 raise ParseFailed(
-                    "下载入口不支持分块请求（HTTP %s，Content-Range=%r，最终地址 %s）: %s"
-                    % (status, span, response_url(response), url),
+                    "无法取得分块所需的文件大小（HTTP %s，Content-Length=%r，最终地址 %s）: %s"
+                    % (status, headers_get(headers, "content-length"), final, url),
                     http_status=status,
                 )
-            body = bytearray()
-            async for chunk in response.aiter_content(chunk_size=CHUNK_SIZE):
-                body += chunk
-                if len(body) > min(window, total):
-                    raise ParseFailed(
-                        "首段收到了超过请求区间的数据（%d 字节）: %s" % (len(body), url), http_status=status
-                    )
-            expected = min(window, total)
-            if len(body) != expected:
-                raise ParseFailed(
-                    "首段只收到 %d 字节，请求区间为 %d: %s" % (len(body), expected, url), http_status=status
-                )
-            return bytes(body), total, headers
-        finally:
-            await _close(response)
 
-    async def _fetch_ranged(self, session, url: str, dest: Path, host: str, timeout, threads: int, on_progress) -> dict:
-        """Assemble ``dest`` from ``threads`` byte ranges fetched concurrently.
+            if not suffix_of(dest.name):
+                guess = suffix_of(suggested) or extension_for_content_type(content_type)
+                if guess:
+                    dest = dest.with_name(dest.name + guess)
 
-        A 200 answer to the head means the server ignored ``Range``; writing that body at
-        several offsets would produce a corrupt file, so the download is rejected instead.
-        Bytes the head already delivered are never requested again.
-        """
-        head, total, headers = await self._fetch_head(session, url, host, timeout)
-        content_type = headers_get(headers, "content-type")
-        suggested = content_disposition_filename(headers)
-
-        if not suffix_of(dest.name):
-            guess = suffix_of(suggested) or extension_for_content_type(content_type)
-            if guess:
-                dest = dest.with_name(dest.name + guess)
-
-        temp = dest.with_name(dest.name + ".part")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        state = {"done": len(head)}
-        try:
+            parts = plan_ranges(total, threads)
+            temp = dest.with_name(dest.name + ".part")
+            dest.parent.mkdir(parents=True, exist_ok=True)
             with temp.open("wb") as handle:
                 handle.truncate(total)
-                handle.seek(0)
-                handle.write(head)
-                if on_progress:
-                    on_progress(state["done"], total)
-                tasks = []
-                for start, end in plan_ranges(total, threads):
-                    begin = max(start, len(head))
-                    if begin > end:
-                        continue
-                    tasks.append(
-                        asyncio.create_task(
-                            self._fetch_part(session, url, host, handle, begin, end, timeout, state, total, on_progress)
-                        )
+                await self._copy_head(response, handle, parts[0][1] + 1, state, total, on_progress, url, status)
+                await _close(response)
+                opened = False
+
+                tasks = [
+                    asyncio.create_task(
+                        self._fetch_part(session, final, host, handle, start, end, timeout, state, total, on_progress)
                     )
+                    for start, end in parts[1:]
+                ]
                 try:
                     await asyncio.gather(*tasks)
                 except BaseException:
@@ -336,8 +310,12 @@ class CurlTransport:
                     await asyncio.gather(*tasks, return_exceptions=True)
                     raise
         except BaseException:
-            temp.unlink(missing_ok=True)
+            if temp is not None:
+                temp.unlink(missing_ok=True)
             raise
+        finally:
+            if opened:
+                await _close(response)
 
         temp.replace(dest)
         return {
@@ -349,11 +327,35 @@ class CurlTransport:
             "transport": self.name,
         }
 
+    async def _copy_head(
+        self, response, handle, want: int, state: dict, total: int, on_progress, url: str, status
+    ) -> None:
+        """Keep the first ``want`` bytes of the opening response as the first span.
+
+        Bytes past ``want`` belong to spans fetched by their own ranged requests, so they
+        are dropped rather than written twice.
+        """
+        position = 0
+        stream = response.aiter_content(chunk_size=CHUNK_SIZE)
+        while position < want:
+            chunk = await _next_chunk(stream)
+            if not chunk:
+                raise ParseFailed("首段只收到 %d 字节，需要 %d: %s" % (position, want, url), http_status=status)
+            room = min(len(chunk), want - position)
+            handle.seek(position)
+            handle.write(chunk[:room])
+            position += room
+            state["done"] += room
+            if on_progress:
+                on_progress(state["done"], total)
+
     async def _fetch_part(
         self, session, url, host, handle, start: int, end: int, timeout, state: dict, total: int, on_progress
     ) -> None:
         """Fetch one ``bytes=start-end`` span and write it at its own offset."""
-        response = await self._open(session, url, host, {"Range": "bytes=%d-%d" % (start, end)}, timeout)
+        headers = dict(IDENTITY_HEADERS)
+        headers["Range"] = "bytes=%d-%d" % (start, end)
+        response = await self._open(session, url, host, headers, timeout)
         try:
             status = getattr(response, "status_code", None)
             self.last_status = status
@@ -412,6 +414,14 @@ async def _close(response) -> None:
     closer = getattr(response, "close", None)
     if closer is not None:
         closer()
+
+
+async def _next_chunk(stream):
+    """One chunk of a streamed body, or empty bytes once the server stopped sending."""
+    try:
+        return await stream.__anext__()
+    except StopAsyncIteration:
+        return b""
 
 
 async def _first_chunk(stream, url: str, status):
