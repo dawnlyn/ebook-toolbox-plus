@@ -210,9 +210,11 @@ class DownloadManager:
     async def fix_names(self) -> dict:
         """Rename finished downloads to ``标题 (作者)`` using the site's metadata.
 
-        Rows already recorded as correct are skipped outright, so a run that hits
-        5xx can simply be clicked again without re-querying the good ones. The
-        metadata queries share the download concurrency gate.
+        Records are grouped by their full path first: one file is queried and renamed once,
+        and every record pointing at it is updated to the new path, so a file listed twice
+        counts as two operations. Rows already recorded as correct are skipped outright, so
+        a run that hits 5xx can simply be clicked again without re-querying the good ones.
+        The metadata queries share the download concurrency gate.
         """
         rows = [
             row
@@ -223,72 +225,82 @@ class DownloadManager:
         if not rows:
             return summary
 
-        for outcome in await asyncio.gather(*[self._fix_one(row) for row in rows]):
-            summary[outcome] += 1
+        groups = {}
+        for row in rows:
+            groups.setdefault(row.get("path") or f"#row-{row['id']}", []).append(row)
+
+        outcomes = await asyncio.gather(*[self._fix_group(group) for group in groups.values()])
+        for outcome, group in zip(outcomes, groups.values()):
+            summary[outcome] += len(group)
         return summary
 
-    async def _fix_one(self, row: dict) -> str:
-        path_text = row.get("path") or ""
-        book_url = row.get("book_url") or ""
-        if not path_text or "/book/" not in book_url:
-            # 入队时没带书籍页链接，无法定位元信息；不改动记录，等重新入队
+    async def _fix_group(self, rows: list[dict]) -> str:
+        """Resolve one file and apply the verdict to every record that points at it.
+
+        The record's own ``name`` already holds the ``标题 (作者)`` form, so a file that is
+        on disk under an older spelling is renamed without asking the site. A book link,
+        when the record has one, only refines that target name.
+        """
+        first = rows[0]
+        path_text = first.get("path") or ""
+        if not path_text:
             return "skipped"
 
-        token = book_token(book_url)
-        if not token:
-            return "skipped"
-
-        async with self._semaphore:
-            try:
-                client = await self._resolve_client(row.get("domain") or None)
-                detail = await client.get_by_id(token)
-            except Exception as exc:
-                self._mark_name(row["id"], "failed", self._brief(exc))
-                return "failed"
-
-        title = str(detail.get("name") or "").strip()
-        if not title:
-            self._mark_name(row["id"], "failed", "元信息里没有标题")
-            return "failed"
-
-        wanted = book_filename(title, detail.get("authors"))
         source = Path(path_text)
         if not source.exists():
-            # 记录指向的文件已不在原路径（被移走或手工改名），跳过继续处理下一条
+            # 完整路径对不上就是不在本机：跳过并继续下一条，不消耗请求
             return "skipped"
+
+        # 目标名再过一遍命名规则：旧记录里存的可能还是带禁用字符的原标题
+        wanted = book_filename((first.get("name") or "").strip())
+        wanted = await self._metadata_name(first, source) or wanted
+        if not wanted:
+            return "skipped"
+
         if source.stem == wanted:
-            self._mark_name(row["id"], "ok", "", name=wanted)
+            self._mark_rows(rows, "ok", "", name=wanted, path=posix_path(source))
             return "already"
 
         target = source.with_name(wanted + source.suffix)
         if target.exists():
-            self._mark_name(row["id"], "failed", f"目标文件名已存在：{target.name}")
+            self._mark_rows(rows, "failed", f"目标文件名已存在：{target.name}")
             return "failed"
         try:
             source.replace(target)
         except OSError as exc:
-            self._mark_name(row["id"], "failed", f"重命名失败：{exc}")
+            self._mark_rows(rows, "failed", f"重命名失败：{exc}")
             return "failed"
 
-        store.update_download(
-            self.db_path,
-            row["id"],
-            name=wanted,
-            path=posix_path(target),
-            name_fixed="ok",
-            error="",
-        )
+        self._mark_rows(rows, "ok", "", name=wanted, path=posix_path(target))
         return "renamed"
 
-    @staticmethod
-    def _brief(exc) -> str:
-        return str(getattr(exc, "message", None) or exc)[:MAX_ERROR_LENGTH]
+    async def _metadata_name(self, row: dict, source: Path) -> str:
+        """Authoritative ``标题 (作者)`` from the site, only when the record has a book link."""
+        token = book_token(row.get("book_url") or "")
+        if not token:
+            return ""
+        async with self._semaphore:
+            try:
+                client = await self._resolve_client(row.get("domain") or None)
+                detail = await client.get_by_id(token)
+            except Exception:
+                # 元信息取不到就退回记录里已有的名字，不让一次 5xx 挡住改名
+                return ""
 
-    def _mark_name(self, record_id: int, state: str, error: str, name: str = "") -> None:
-        fields = {"name_fixed": state, "error": error}
-        if name:
-            fields["name"] = name
-        store.update_download(self.db_path, record_id, **fields)
+        title = str(detail.get("name") or "").strip()
+        if not title:
+            return ""
+        return book_filename(title, detail.get("authors"))
+
+    def _mark_rows(self, rows: list[dict], state: str, error: str, name: str = "", path: str = "") -> None:
+        """Write the same verdict, name and full path onto every record of the group."""
+        for row in rows:
+            fields = {"name_fixed": state, "error": error}
+            if name:
+                fields["name"] = name
+            if path:
+                fields["path"] = path
+            store.update_download(self.db_path, row["id"], **fields)
 
     @staticmethod
     def _drop_temp_file(row: dict, base) -> None:

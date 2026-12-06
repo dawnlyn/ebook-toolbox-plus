@@ -128,7 +128,7 @@ export default function DownloadsPage({ logged, active }: Props) {
         const count = (key: string) => Number(payload[key] ?? 0);
         setStatus(
           `文件名修复：重命名 ${count('renamed')}，已正确 ${count('already')}，` +
-            `失败 ${count('failed')}，跳过 ${count('skipped')}（缺少书籍链接或文件已不在）`
+            `失败 ${count('failed')}，跳过 ${count('skipped')}（无路径或文件已不在该路径）`
         );
       } else {
         setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '修复失败'}`);

@@ -699,35 +699,65 @@ class FixNamesTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(path.exists())
         self.assertEqual(rows[0]["name_fixed"], "ok")
 
-    async def test_lookup_failure_is_retried_on_the_next_click(self):
-        _, path = self.seed("旧名.epub", "https://z-library.sk/book/TOK3/x.html")
+    def seed_mismatch(self, filename, wanted_name, book_url=""):
+        """记录里的名字与磁盘文件不一致，正是旧代码把禁用字符换成下划线留下的那种。"""
+        path = self.books / filename
+        path.write_bytes(b"body")
+        record_id = store.insert_download(
+            self.tool.db_path,
+            name=wanted_name,
+            link="https://z-library.sk/dl/x",
+            path=str(path).replace("\\", "/"),
+            status="done",
+            book_url=book_url,
+        )
+        return record_id, path
+
+    async def test_lookup_failure_falls_back_to_the_recorded_name(self):
+        _, path = self.seed_mismatch("旧名.epub", "活着 (余华)", "https://z-library.sk/book/TOK3/x.html")
         self.client.details["TOK3"] = "boom"
 
         summary = await self.tool.fix_names()
         rows = store.fetch_downloads(self.tool.db_path)
 
-        self.assertEqual(summary["failed"], 1)
-        self.assertEqual(rows[0]["name_fixed"], "failed")
-        self.assertIn("513", rows[0]["error"])
-        self.assertTrue(path.exists())
-
-        self.client.details["TOK3"] = {"name": "活着", "authors": [{"author": "余华"}]}
-        second = await self.tool.fix_names()
-
-        self.assertEqual(second["renamed"], 1)
-        self.assertEqual(self.client.meta_calls, 2)
+        self.assertEqual(summary["renamed"], 1)
+        self.assertEqual(rows[0]["name_fixed"], "ok")
+        self.assertEqual(rows[0]["error"], "")
+        self.assertFalse(path.exists())
         self.assertTrue((self.books / "活着 (余华).epub").exists())
 
-    async def test_rows_without_a_book_reference_are_skipped(self):
-        _, path = self.seed("旧名.epub", "")
+    async def test_records_without_a_book_reference_still_rename(self):
+        _, path = self.seed_mismatch("Bats_ An Illustrated Guide.pdf", "Bats: An Illustrated Guide")
 
         summary = await self.tool.fix_names()
         rows = store.fetch_downloads(self.tool.db_path)
 
-        self.assertEqual(summary["skipped"], 1)
+        self.assertEqual(summary["renamed"], 1)
         self.assertEqual(self.client.meta_calls, 0)
-        self.assertEqual(rows[0]["name_fixed"], "")
-        self.assertTrue(path.exists())
+        self.assertEqual(Path(rows[0]["path"]).name, "Bats An Illustrated Guide.pdf")
+        self.assertFalse(path.exists())
+        self.assertTrue((self.books / "Bats An Illustrated Guide.pdf").exists())
+
+    async def test_duplicate_records_of_one_file_are_updated_together(self):
+        first, path = self.seed_mismatch("活着.epub", "活着 (余华)")
+        second = store.insert_download(
+            self.tool.db_path,
+            name="活着 (余华)",
+            link="https://z-library.sk/dl/x",
+            path=str(path).replace("\\", "/"),
+            status="reused",
+        )
+
+        summary = await self.tool.fix_names()
+        rows = {row["id"]: row for row in store.fetch_downloads(self.tool.db_path)}
+
+        self.assertEqual(summary["renamed"], 2)
+        self.assertEqual(self.client.meta_calls, 0)
+        renamed = (self.books / "活着 (余华).epub").resolve()
+        self.assertTrue(renamed.exists())
+        for record_id in (first, second):
+            self.assertEqual(rows[record_id]["name_fixed"], "ok")
+            self.assertEqual(Path(rows[record_id]["path"]).resolve(), renamed)
 
     async def test_rename_refuses_to_overwrite_an_existing_file(self):
         _, path = self.seed("旧名.epub", "https://z-library.sk/book/TOK4/x.html")
