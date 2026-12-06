@@ -7,6 +7,7 @@ interface ServerConfig {
   remix_userid?: string;
   remix_userkey?: string;
   domain?: string;
+  proxies?: string[];
   download_dir?: string;
   download_concurrency?: number;
 }
@@ -18,6 +19,7 @@ export default function SettingsPage() {
   const [config, setConfig] = useState<ServerConfig>({});
   const [directory, setDirectory] = useState('');
   const [concurrency, setConcurrency] = useState('5');
+  const [proxies, setProxies] = useState('');
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -29,6 +31,7 @@ export default function SettingsPage() {
       setConfig(payload);
       setDirectory(String(payload.download_dir ?? ''));
       setConcurrency(String(payload.download_concurrency ?? 5));
+      setProxies((payload.proxies ?? []).join(', '));
     } catch (error) {
       setStatus(`读取配置失败：${String(error)}`);
     } finally {
@@ -66,17 +69,25 @@ export default function SettingsPage() {
           zlibrary_remix_userkey: config.remix_userkey ?? '',
           zlibrary_download_dir: directory.trim(),
           zlibrary_download_concurrency: Math.trunc(number),
+          zlibrary_proxies: proxies.trim(),
         }),
       });
-      const payload = (await response.json()) as { status?: string; download_concurrency?: number };
+      const payload = (await response.json()) as {
+        status?: string;
+        download_concurrency?: number;
+        proxies?: string[];
+        error?: { code?: string; message?: string };
+      };
       if (response.ok && payload.status === 'ok') {
+        const count = (payload.proxies ?? []).length;
         setStatus(
           `已保存。并发 ${payload.download_concurrency ?? number}；` +
-            `目录${directory.trim() ? `为 ${directory.trim()}` : '留空，将写入 output/zlibrary'}`
+            `目录${directory.trim() ? `为 ${directory.trim()}` : '留空，将写入 output/zlibrary'}；` +
+            `代理${count ? `${count} 个出口（修改后需重新登录）` : '留空，直连'}`
         );
         await load();
       } else {
-        setStatus(`保存失败：HTTP ${response.status}`);
+        setStatus(payload.error?.message ? `${payload.error.code}：${payload.error.message}` : `保存失败：HTTP ${response.status}`);
       }
     } catch (error) {
       setStatus(`保存请求失败：${String(error)}`);
@@ -119,10 +130,20 @@ export default function SettingsPage() {
             onChange={(event) => setConcurrency(event.target.value)}
           />
         </label>
+        <label className="field" style={{ minWidth: 360 }}>
+          <span>出口代理（逗号分隔，留空表示直连）</span>
+          <input
+            type="text"
+            value={proxies}
+            placeholder="需带协议前缀：http://… 或 socks5://…"
+            onChange={(event) => setProxies(event.target.value)}
+          />
+        </label>
       </div>
 
       <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginTop: '0.6rem' }}>
-        并发数对下一次入队生效，已在下载的任务不受影响。账户与站点在顶栏设置。
+        并发数对下一次入队生效，已在下载的任务不受影响。修改代理会重建客户端，需要重新登录。
+        账户与站点在顶栏设置。
       </div>
 
       {status ? <div className="notice">{status}</div> : null}
