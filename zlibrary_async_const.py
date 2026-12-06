@@ -53,6 +53,42 @@ def extension_for_content_type(content_type: str) -> str:
 MIN_COUNT = 1
 MAX_COUNT = 50
 
+# 下载文件名规则：站点自己的命名格式是 `标题 (作者)`，多作者取第一位。
+WINDOWS_FORBIDDEN = '<>:"/\\|?*'
+MAX_TITLE_CHARS = 64
+FALLBACK_STEM = "book"
+
+
+def strip_forbidden(text) -> str:
+    """Delete the characters Windows refuses in a name; control characters go too."""
+    kept = [ch for ch in str(text or "") if ch not in WINDOWS_FORBIDDEN and ord(ch) >= 32]
+    return "".join(kept).strip().rstrip(". ")
+
+
+def shorten_title(title, limit: int = MAX_TITLE_CHARS) -> str:
+    """Cap the title at `limit` characters (CJK counts as one) and mark the cut."""
+    cleaned = strip_forbidden(title)
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 1].rstrip() + "…"
+
+
+def first_author(authors) -> str:
+    """Accept the card shapes: strings, or dicts carrying an `author` key."""
+    for entry in authors or []:
+        name = entry if isinstance(entry, str) else str((entry or {}).get("author") or "")
+        name = strip_forbidden(name)
+        if name:
+            return name
+    return ""
+
+
+def book_filename(title, authors=None) -> str:
+    """Build `标题 (作者)` without an extension."""
+    stem = shorten_title(title) or FALLBACK_STEM
+    author = first_author(authors)
+    return f"{stem} ({author})" if author else stem
+
 
 class ZlibError(Exception):
     """Base class for every failure raised by the client."""

@@ -1,0 +1,72 @@
+import unittest
+
+from zlibrary_async_const import book_filename, shorten_title, strip_forbidden
+
+
+class StripTests(unittest.TestCase):
+    def test_forbidden_characters_are_deleted_not_replaced(self):
+        self.assertEqual(strip_forbidden('a<b>c"d/e\\f|g?h*i'), 'abcdefghi')
+
+    def test_control_characters_and_edge_dots_are_dropped(self):
+        self.assertEqual(strip_forbidden('书名\x00结尾。 '), '书名结尾。')
+        self.assertEqual(strip_forbidden('书名 2.0. '), '书名 2.0')
+
+
+class ShortenTests(unittest.TestCase):
+    def test_titles_up_to_64_characters_are_kept_whole(self):
+        title = '植' * 64
+
+        self.assertEqual(len(shorten_title(title)), 64)
+        self.assertEqual(shorten_title(title), title)
+
+    def test_longer_titles_are_cut_with_an_ellipsis_inside_the_limit(self):
+        cut = shorten_title('植' * 100)
+
+        self.assertEqual(len(cut), 64)
+        self.assertTrue(cut.endswith('…'))
+        self.assertEqual(cut, '植' * 63 + '…')
+
+    def test_length_counts_cjk_as_one_character(self):
+        self.assertEqual(len(shorten_title('α' * 200)), 64)
+
+
+class FilenameTests(unittest.TestCase):
+    def test_site_convention_is_title_space_parenthesised_author(self):
+        got = book_filename(
+            '植物知道地球的奥秘（讲述植物进化故事的经典博物学著作。剖析了植物在地球历史中扮演的重要角色）',
+            [{'author': '戴维·比尔林'}, {'author': '第二作者'}],
+        )
+
+        self.assertEqual(
+            got,
+            '植物知道地球的奥秘（讲述植物进化故事的经典博物学著作。剖析了植物在地球历史中扮演的重要角色） (戴维·比尔林)',
+        )
+
+    def test_plain_author_strings_are_accepted(self):
+        self.assertEqual(book_filename('活着', ['余华']), '活着 (余华)')
+
+    def test_missing_author_keeps_the_title_only(self):
+        self.assertEqual(book_filename('活着', []), '活着')
+        self.assertEqual(book_filename('活着', None), '活着')
+        self.assertEqual(book_filename('活着', [{'author': '   '}]), '活着')
+
+    def test_forbidden_characters_are_removed_from_both_parts(self):
+        self.assertEqual(book_filename('a/b:c', ['d|e?f']), 'abc (def)')
+
+    def test_long_title_is_capped_and_the_author_still_fits(self):
+        got = book_filename('经' * 100, ['余华'])
+
+        self.assertEqual(got, '经' * 63 + '… (余华)')
+
+    def test_formatting_an_already_formatted_name_changes_nothing(self):
+        once = book_filename('活着', ['余华'])
+
+        self.assertEqual(book_filename(once, []), once)
+
+    def test_empty_title_falls_back_to_a_usable_stem(self):
+        self.assertEqual(book_filename('', ['余华']), 'book (余华)')
+        self.assertEqual(book_filename('', []), 'book')
+
+
+if __name__ == '__main__':
+    unittest.main()

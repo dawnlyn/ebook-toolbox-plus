@@ -459,6 +459,21 @@ class BinaryDownloadTests(unittest.TestCase):
             self.assertTrue(outcome["path"].replace(BS, "/").endswith("keep.pdf"))
             self.assertEqual(transport.urls, [])
 
+    def test_file_is_named_title_space_author(self):
+        transport = self.BinaryTransport()
+        client = self.loggedIn(transport)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            client.set_download_dir(temp_dir)
+            outcome = self.run_async(
+                client.download_book(
+                    "https://x/dl/tok",
+                    filename_hint="植物知道地球的奥秘",
+                    authors=[{"author": "戴维·比尔林"}],
+                )
+            )
+
+            self.assertTrue(outcome["path"].replace(BS, "/").endswith("植物知道地球的奥秘 (戴维·比尔林)"))
+
     def test_progress_callback_is_forwarded(self):
         transport = self.BinaryTransport()
         client = self.loggedIn(transport)
@@ -501,8 +516,11 @@ class BinaryDownloadTests(unittest.TestCase):
     def test_transport_without_binary_support_is_reported(self):
         client = ZlibClient(domain="z-library.sk", transport=FakeTransport({"rpc.php": LOGIN_OK}))
         client.logged_in = True
-        with self.assertRaises(ZlibConfigError):
-            self.run_async(client.download_book("https://x/dl/a"))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            # 空目录，避免复用检查命中本机已有文件
+            client.set_download_dir(temp_dir)
+            with self.assertRaises(ZlibConfigError):
+                self.run_async(client.download_book("https://x/dl/a"))
 
     def test_missing_download_url_raises(self):
         client = ZlibClient(domain="z-library.sk", transport=self.BinaryTransport())

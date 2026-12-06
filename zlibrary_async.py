@@ -29,10 +29,10 @@ from zlibrary_async_const import (
     ParseFailed,
     ZlibConfigError,
     ZlibError,
+    book_filename,
     normalize_domain,
 )
 from env_config import load_zlibrary_env
-from zlibrary_booklist_workflow import safe_filename
 from zlibrary_async_dom import (
     BooklistPaginator,
     page_html,
@@ -207,11 +207,13 @@ class ZlibClient:
         config = load_zlibrary_env(env_path)
         return await self.login(config["email"], config["password"])
 
-    async def download_book(self, link: str, dest_dir=None, filename_hint: str = "", on_progress=None) -> dict:
+    async def download_book(self, link: str, dest_dir=None, filename_hint: str = "", authors=None, on_progress=None) -> dict:
         """Stream one book file to disk through the challenge-aware transport.
 
         ``link`` accepts a full ``/dl/...`` url or a bare download token.
         ``on_progress(done, total)`` is called per received chunk.
+        The file is named ``标题 (作者)`` following the site's own convention;
+        calling it again with an already formatted name changes nothing.
         """
         self._require_profile()
         if not link:
@@ -221,8 +223,8 @@ class ZlibClient:
         directory = Path(dest_dir) if dest_dir else self.download_dir
         directory.mkdir(parents=True, exist_ok=True)
 
-        name = filename_hint or unquote(url.rstrip("/").split("/")[-1]) or "book"
-        target = directory / safe_filename(name)
+        title = filename_hint or unquote(url.rstrip("/").split("/")[-1])
+        target = directory / book_filename(title, authors)
         existing = _match_existing(target)
         if existing is not None:
             size = existing.stat().st_size
