@@ -417,8 +417,12 @@ class DownloadManager:
             return ""
         return posix_path(client.download_dir)
 
-    async def clear_finished(self) -> dict:
-        removed = store.clear_finished_downloads(self.db_path)
+    async def clear_finished(self, scope: str = "") -> dict:
+        """Drop finished records. ``scope='completed'`` spares the failed ones."""
+        if scope == "completed":
+            removed = store.clear_completed_downloads(self.db_path)
+        else:
+            removed = store.clear_finished_downloads(self.db_path)
         return {"removed": removed, "running": len(self._live)}
 
     async def wait_all(self) -> None:

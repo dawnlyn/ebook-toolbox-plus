@@ -61,14 +61,15 @@ export default function DownloadsPage({ logged, active }: Props) {
     return () => window.clearInterval(timer);
   }, [running, load]);
 
-  const clear = async () => {
+  const clear = async (scope?: string) => {
     setBusy(true);
     try {
-      const payload = await clearDownloads();
+      const payload = await clearDownloads(scope);
       if (payload.ok) {
         const removed = Number(payload.removed ?? 0);
         const still = Number(payload.running ?? 0);
-        setStatus(`已清除 ${removed} 条记录${still ? `，${still} 项仍在下载未清除` : ''}；本地文件不受影响。`);
+        const label = scope === 'completed' ? '已完成记录' : '记录';
+        setStatus(`已清除 ${removed} 条${label}${still ? `，${still} 项仍在下载未清除` : ''}；本地文件不受影响。`);
       } else {
         setStatus(`${payload.error?.code ?? 'unknown'}：${payload.error?.message ?? '清除失败'}`);
       }
@@ -79,6 +80,11 @@ export default function DownloadsPage({ logged, active }: Props) {
   };
 
   const failed = records.filter((record) => record.status === 'failed').length;
+  const completed = records.filter((record) => record.status === 'done' || record.status === 'reused').length;
+  const totalRate = records.reduce(
+    (sum, record) => (LIVE_STATUSES.has(record.status) ? sum + (Number(record.bytes_per_second) || 0) : sum),
+    0,
+  );
 
   const retry = async () => {
     setBusy(true);
@@ -158,6 +164,12 @@ export default function DownloadsPage({ logged, active }: Props) {
       <div className="dl-toolbar">
         <h2 style={{ fontSize: '1.1rem' }}>下载列表</h2>
         <div className="buttons">
+          <span
+            style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap', alignSelf: 'center' }}
+            title="队列中所有在下载任务的实时速度之和"
+          >
+            总速度 {running ? `${formatBytes(totalRate)}/s` : '—'}
+          </span>
           <button type="button" onClick={() => void load()} disabled={busy}>
             刷新
           </button>
@@ -172,6 +184,9 @@ export default function DownloadsPage({ logged, active }: Props) {
           </button>
           <button type="button" onClick={() => void clear()} disabled={busy || records.length === 0}>
             清除下载记录
+          </button>
+          <button type="button" onClick={() => void clear('completed')} disabled={busy || completed === 0}>
+            {completed ? `清除已完成记录（${completed}）` : '清除已完成记录'}
           </button>
         </div>
       </div>

@@ -156,8 +156,8 @@ export async function fetchDownloads(): Promise<DownloadList> {
   return (await zlibRequest('/api/zlib/downloads')) as DownloadList;
 }
 
-export async function clearDownloads(): Promise<ZlibEnvelope> {
-  return zlibRequest('/api/zlib/downloads/clear', {}, { method: 'POST' });
+export async function clearDownloads(scope?: string): Promise<ZlibEnvelope> {
+  return zlibRequest('/api/zlib/downloads/clear', {}, { method: 'POST', body: JSON.stringify(scope ? { scope } : {}) });
 }
 
 export async function retryDownloads(id?: number): Promise<ZlibEnvelope> {

@@ -567,8 +567,10 @@ async def zlib_downloads(request: Request):
 
 
 @app.post("/api/zlib/downloads/clear")
-async def zlib_downloads_clear(request: Request):
-    result = await _download_manager(request).clear_finished()
+async def zlib_downloads_clear(request: Request, payload: dict = None):
+    """``scope=completed`` 只清掉成功记录，失败记录留着以便重试。"""
+    scope = (payload or {}).get("scope") or ""
+    result = await _download_manager(request).clear_finished(scope=scope)
     return {"ok": True, **result}
 
 

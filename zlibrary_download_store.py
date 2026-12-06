@@ -16,6 +16,7 @@ DOWNLOAD_DB_FILENAME = "downloads.sqlite3"
 DOWNLOAD_DB_ROOT = Path(__file__).resolve().parent / "output"
 
 ACTIVE_STATUSES = ("queued", "downloading")
+COMPLETED_STATUSES = ("done", "reused")
 FINISHED_STATUSES = ("done", "reused", "failed")
 
 _COLUMNS = (
@@ -122,6 +123,16 @@ def clear_finished_downloads(db_path: Path | str) -> int:
     marks = ", ".join("?" for _ in ACTIVE_STATUSES)
     with closing(_connect(path)) as conn:
         cursor = conn.execute("DELETE FROM downloads WHERE status NOT IN (%s)" % marks, ACTIVE_STATUSES)
+        conn.commit()
+        return int(cursor.rowcount or 0)
+
+
+def clear_completed_downloads(db_path: Path | str) -> int:
+    """Drop only the records that finished successfully; failed ones stay for a retry."""
+    path = Path(db_path)
+    marks = ", ".join("?" for _ in COMPLETED_STATUSES)
+    with closing(_connect(path)) as conn:
+        cursor = conn.execute("DELETE FROM downloads WHERE status IN (%s)" % marks, COMPLETED_STATUSES)
         conn.commit()
         return int(cursor.rowcount or 0)
 

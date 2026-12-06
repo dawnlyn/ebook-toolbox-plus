@@ -133,6 +133,20 @@ class StoreTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in rows], [running])
         self.assertEqual(rows[0]["status"], "downloading")
 
+    def test_clear_completed_spares_failures_and_running(self):
+        running = store.insert_download(self.db, name="running", status="downloading")
+        failed = store.insert_download(self.db, name="failed", status="failed")
+        done = store.insert_download(self.db, name="done", status="done")
+        reused = store.insert_download(self.db, name="reused", status="reused")
+
+        removed = store.clear_completed_downloads(self.db)
+        rows = store.fetch_downloads(self.db)
+
+        self.assertEqual(removed, 2)
+        self.assertEqual([row["id"] for row in rows], [running, failed])
+        self.assertNotIn(done, [row["id"] for row in rows])
+        self.assertNotIn(reused, [row["id"] for row in rows])
+
     def test_old_databases_gain_the_new_columns(self):
         legacy = (
             "CREATE TABLE downloads (id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -442,6 +456,22 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["removed"], 1)
         self.assertEqual(store.fetch_downloads(tool.db_path), [])
         self.assertTrue((self.target_dir / "a.epub").exists())
+
+    async def test_clear_completed_scope_spares_failures(self):
+        client = FakeClient(self.target_dir, results={"https://z-library.sk/dl/bad": "boom"})
+        tool = build_manager(self.root, client, limit=2)
+        await tool.enqueue([
+            {"link": "https://z-library.sk/dl/a", "filename_hint": "a.epub"},
+            {"link": "https://z-library.sk/dl/bad", "filename_hint": "bad.epub"},
+        ])
+        await tool.wait_all()
+
+        result = await tool.clear_finished(scope="completed")
+        rows = store.fetch_downloads(tool.db_path)
+
+        self.assertEqual(result["removed"], 1)
+        self.assertEqual([row["status"] for row in rows], ["failed"])
+        self.assertEqual(result["running"], 0)
 
     async def test_empty_items_are_rejected(self):
         client = FakeClient(self.target_dir)
