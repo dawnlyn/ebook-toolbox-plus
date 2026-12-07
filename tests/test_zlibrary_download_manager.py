@@ -11,7 +11,7 @@ from unittest import mock
 
 import zlibrary_download_manager as manager
 import zlibrary_download_store as store
-from zlibrary_async_const import ZlibConfigError
+from zlibrary_async_const import ZlibConfigError, book_filename
 
 
 class FakeClient:
@@ -53,7 +53,9 @@ class FakeClient:
         finally:
             self.inflight -= 1
 
-    async def download_book(self, link, dest_dir=None, filename_hint="", on_progress=None):
+    async def download_book(self, link, dest_dir=None, filename_hint="", authors=None, on_progress=None):
+        # 与真实客户端一致：名字由 book_filename(标题, 作者) 现算，不对已合成的名字二次截断
+        stem = book_filename(filename_hint, authors) if filename_hint else "book.epub"
         self.inflight += 1
         self.peak = max(self.peak, self.inflight)
         try:
@@ -62,13 +64,13 @@ class FakeClient:
             if behaviour == "boom":
                 raise RuntimeError("站点返回 503")
             if behaviour == "reused":
-                target = Path(dest_dir) / (filename_hint or "book.epub")
+                target = Path(dest_dir) / stem
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(b"earlier")
                 if on_progress:
                     on_progress(7, 7)
                 return {"path": str(target), "bytes": 7, "total": 7, "reused": True}
-            target = Path(dest_dir) / (filename_hint or "book.epub")
+            target = Path(dest_dir) / stem
             target.parent.mkdir(parents=True, exist_ok=True)
             if on_progress:
                 on_progress(3, 12)
@@ -306,6 +308,45 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         bare = rows["https://z-library.sk/dl/b"]
         self.assertEqual((bare["book_id"], bare["title"], bare["authors"]), ("", "", "[]"))
 
+    async def test_long_title_still_lands_with_the_author_intact(self):
+        # 踩过的坑：入队名字是对的，落盘时被二次截断成 “… (Ge… (Unknown)”
+        client = FakeClient(self.target_dir)
+        tool = build_manager(self.root, client, limit=2)
+        title = "Mysterious Creatures A Guide to Cryptozoology, 2 Volume Set"
+
+        await tool.enqueue([
+            {"link": "https://z-library.sk/dl/a", "filename_hint": title,
+             "authors": ["George M. Eberhart"], "title": title}
+        ])
+        await tool.wait_all()
+        row = store.fetch_downloads(tool.db_path)[0]
+        wanted = "Mysterious Creatures A Guide to Cryptozoology, 2 Volume Set (George M. Eberhart)"
+
+        self.assertEqual(row["name"], wanted)
+        self.assertTrue((self.target_dir / wanted).exists())
+        self.assertEqual(Path(row["path"]).name, wanted)
+
+    async def test_retry_reuses_the_stored_authors_without_remangling(self):
+        client = FakeClient(self.target_dir, results={"https://z-library.sk/dl/a": "boom"})
+        tool = build_manager(self.root, client, limit=2)
+        title = "Creatures Thirty Years of Monsters"
+
+        await tool.enqueue([
+            {"link": "https://z-library.sk/dl/a", "filename_hint": title,
+             "authors": ["John Langan & Paul Tremblay (ed)"], "title": title}
+        ])
+        await tool.wait_all()
+        client.results.pop("https://z-library.sk/dl/a")
+
+        await tool.retry_failed()
+        await tool.wait_all()
+        row = store.fetch_downloads(tool.db_path)[0]
+        wanted = "Creatures Thirty Years of Monsters (John Langan & Paul Tremblay (ed))"
+
+        self.assertEqual(row["status"], "done")
+        self.assertEqual(row["name"], wanted)
+        self.assertTrue((self.target_dir / wanted).exists())
+
     async def test_concurrency_gate_is_respected(self):
         client = FakeClient(self.target_dir)
         tool = build_manager(self.root, client, limit=2)
@@ -458,14 +499,14 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_snapshot_reports_live_progress(self):
         class SlowClient(FakeClient):
-            async def download_book(self, link, dest_dir=None, filename_hint="", on_progress=None):
+            async def download_book(self, link, dest_dir=None, filename_hint="", authors=None, on_progress=None):
                 self.inflight += 1
                 self.peak = max(self.peak, self.inflight)
                 on_progress(5, 20)
                 self.progressed = True
                 await asyncio.sleep(0.2)
                 on_progress(20, 20)
-                target = Path(dest_dir) / filename_hint
+                target = Path(dest_dir) / book_filename(filename_hint, authors)
                 target.write_bytes(b"x" * 20)
                 self.inflight -= 1
                 return {"path": str(target), "bytes": 20, "total": 20, "reused": False}
@@ -547,7 +588,7 @@ class HangingClient(FakeClient):
         self.gate = asyncio.Event()
         self.cancelled = []
 
-    async def download_book(self, link, dest_dir=None, filename_hint="", on_progress=None):
+    async def download_book(self, link, dest_dir=None, filename_hint="", authors=None, on_progress=None):
         self.inflight += 1
         self.peak = max(self.peak, self.inflight)
         try:
@@ -765,18 +806,20 @@ class FixNamesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["name_fixed"], "")
         self.assertIn("Unknown", row["error"])
 
-    async def test_placeholder_does_not_strip_an_existing_parenthesised_tail(self):
+    async def test_existing_tail_takes_the_author_slot_instead_of_unknown(self):
         self.client.downloaded = [self.entry("别的书", "某人")]
         _record_id, path = self.seed("萨勒姆的女巫(小经典系列).epub")
 
         summary = await self.tool.fix_names()
         row = store.fetch_downloads(self.tool.db_path)[0]
 
-        # 磁盘名字已经带括号尾缀，占位规则不去拆它，也不改名
-        self.assertEqual(summary["already"], 1)
+        # 名字末尾已有的括号尾缀占住作者位，不会被换成 Unknown；顺式补上站点约定的那个空格
+        self.assertEqual(summary["renamed"], 1)
         self.assertEqual(summary["unknown"], 0)
-        self.assertTrue(path.exists())
-        self.assertEqual(row["name_fixed"], "")
+        self.assertFalse(path.exists())
+        self.assertTrue((self.books / "萨勒姆的女巫 (小经典系列).epub").exists())
+        self.assertEqual(row["name"], "萨勒姆的女巫 (小经典系列)")
+        self.assertIn("沿用", row["error"])
 
     async def test_site_entry_without_author_uses_the_placeholder(self):
         self.client.downloaded = [self.entry("活着", "")]

@@ -79,6 +79,25 @@ class FilenameTests(unittest.TestCase):
         )
 
 
+    def test_truncation_only_eats_the_title_never_the_author(self):
+        # 实际踩过的坑：作者括号被 64 字截断切成 (Ge… 之后又被补成 (Unknown)
+        name = 'Mysterious Creatures A Guide to Cryptozoology, 2 Volume Set (George M. Eberhart)'
+        self.assertEqual(book_filename(name, []), name)
+
+        long_case = book_filename('X' * 80 + ' (余华)', [])
+        self.assertEqual(long_case, 'X' * 63 + '… (余华)')
+        self.assertNotIn('Unknown', long_case)
+
+    def test_author_that_carries_its_own_parenthesis_survives_a_second_pass(self):
+        name = 'Creatures Thirty Years of Monsters (John Langan & Paul Tremblay (ed))'
+        self.assertEqual(book_filename(name, ['John Langan & Paul Tremblay (ed)']), name)
+        self.assertEqual(book_filename(name, []), name)
+
+    def test_the_same_author_in_the_tail_is_not_stacked(self):
+        self.assertEqual(book_filename('活着 (余华)', ['余华']), '活着 (余华)')
+        self.assertEqual(book_filename('活着 (余华)', ['牛大春']), '活着 (余华) (牛大春)')
+
+
 class AuthorListTests(unittest.TestCase):
     def test_every_name_is_kept_in_the_site_order(self):
         self.assertEqual(all_authors(['余华', '牛大春']), ['余华', '牛大春'])

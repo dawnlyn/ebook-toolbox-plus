@@ -213,7 +213,8 @@ class DownloadManager:
                 created_at=_stamp(),
             )
             created.append(record_id)
-            self._spawn(record_id, link, name, subdir, domain)
+            # 命名只用一次：把原始标题和作者交给下载环节去拼，避免对已合成的名字二次截断
+            self._spawn(record_id, link, title or hint, subdir, domain, authors)
         return created
 
     @staticmethod
@@ -267,8 +268,8 @@ class DownloadManager:
                     index.setdefault(key, payload)
         return index, True
 
-    def _spawn(self, record_id: int, link: str, hint: str, subdir: str, domain) -> None:
-        task = asyncio.create_task(self._run(record_id, link, hint, subdir, domain))
+    def _spawn(self, record_id: int, link: str, hint: str, subdir: str, domain, authors=None) -> None:
+        task = asyncio.create_task(self._run(record_id, link, hint, subdir, domain, authors))
         self._tasks[record_id] = task
         task.add_done_callback(lambda finished, key=record_id: self._tasks.pop(key, None))
 
@@ -316,7 +317,14 @@ class DownloadManager:
             error="",
             finished_at="",
         )
-        self._spawn(row["id"], row["link"], row["name"], "", row.get("domain") or "")
+        self._spawn(
+            row["id"],
+            row["link"],
+            row["name"],
+            "",
+            row.get("domain") or "",
+            all_authors(json.loads(row.get("authors") or "[]")),
+        )
         return row["id"]
 
     async def stop(self, record_id: int | None = None) -> dict:
@@ -513,9 +521,14 @@ class DownloadManager:
             )
 
         # 同名多本分不出，或历史里根本没有这本书：按 Unknown 落名，行仍留未标以便以后重判。
-        # 磁盘名字本身已带括号尾缀的不去剥它（那可能是书名的一部分），只剥我们自己加的去重序号。
+        # 名字末尾本来就带括号尾缀的（丛书名、年份）会占住作者位，不会被换成 Unknown。
         wanted = book_filename(DEDUP_TAIL.sub("", source.stem).strip(), [])
-        return self._apply_name(rows, source, wanted, "", "站点下载历史里对不上唯一一本，按 Unknown 占位")
+        note = (
+            "站点下载历史里对不上唯一一本，按 Unknown 占位"
+            if wanted.endswith("(%s)" % UNKNOWN_AUTHOR)
+            else "站点下载历史里对不上唯一一本，沿用名字里已有的括号尾缀"
+        )
+        return self._apply_name(rows, source, wanted, "", note)
 
     def _apply_name(self, rows, source: Path, wanted: str, state: str, error: str, book_url: str = "") -> str:
         """按结论改名并写回每条记录；目标名已被占用时在扩展名前追加 ``_1``、``_2`` 递增。"""
@@ -597,7 +610,7 @@ class DownloadManager:
         except OSError:
             pass
 
-    async def _run(self, record_id: int, link: str, hint: str, subdir: str, domain):
+    async def _run(self, record_id: int, link: str, hint: str, subdir: str, domain, authors=None):
         state = {"done": 0, "total": 0, "rate": 0.0, "mark_at": time.monotonic(), "mark_done": 0}
         try:
             async with self._semaphore:
@@ -618,6 +631,7 @@ class DownloadManager:
                         target,
                         dest_dir=directory,
                         filename_hint=hint,
+                        authors=authors,
                         on_progress=lambda done, total: self._progress(state, done, total),
                     )
                     written = int(outcome.get("bytes") or 0)

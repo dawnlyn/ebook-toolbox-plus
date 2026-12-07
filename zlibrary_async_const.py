@@ -4,6 +4,7 @@ Request semantics follow the unofficial Z-Library API surface. Licensed
 materials are not vendored here; this module is an independent implementation.
 """
 
+import re
 from enum import Enum
 
 
@@ -100,19 +101,25 @@ def all_authors(authors) -> list[str]:
     return out
 
 
+# 名字末尾的作者括号：可能是上一次格式化留下的，也可能是站点标题自带的。
+# 允许一层嵌套，作者本身带括号的情况很常见（``John Langan & Paul Tremblay (ed)``）。
+NAME_TAIL = re.compile(r"\s*\(((?:[^()]|\([^()]*\))*)\)$")
+
+
 def book_filename(title, authors=None) -> str:
     """拼出不带扩展名的 `标题 (作者)`。
 
-    站点没给出作者时用 ``Unknown`` 占位；此时若名字本身已带括号尾缀就原样返回，
-    免得叠出第二段括号——``X (余华)`` 再格式化仍是它自己，而不是 ``X (余华) (Unknown)``。
+    作者依次取自 ``authors``、名字末尾已有的括号尾缀，都没有就用 ``Unknown`` 占位。
+    64 字截断只作用在标题部分，所以长书名截成 ``…`` 时作者仍然完整，也不会出现
+    ``… (Ge… (Unknown)`` 这种被截断的尾缀；同一位作者不会被叠成 ``X (余华) (余华)``。
     """
-    stem = shorten_title(title) or FALLBACK_STEM
-    author = first_author(authors)
-    if author:
-        return "%s (%s)" % (stem, author)
-    if stem.endswith(")"):
-        return stem
-    return "%s (%s)" % (stem, UNKNOWN_AUTHOR)
+    raw = strip_forbidden(title)
+    match = NAME_TAIL.search(raw)
+    tail = match.group(1).strip() if match else ""
+    author = first_author(authors) or tail
+    base = raw[: match.start()] if (match and author == tail) else raw
+    stem = shorten_title(base) or FALLBACK_STEM
+    return "%s (%s)" % (stem, author or UNKNOWN_AUTHOR)
 
 
 class ZlibError(Exception):
