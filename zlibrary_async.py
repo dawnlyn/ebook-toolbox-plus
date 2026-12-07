@@ -34,6 +34,7 @@ from zlibrary_async_const import (
     ZlibError,
     book_filename,
     normalize_domain,
+    strip_forbidden,
 )
 from env_config import load_zlibrary_env
 from zlibrary_async_dom import (
@@ -291,13 +292,14 @@ class ZlibClient:
         config = load_zlibrary_env(env_path)
         return await self.login(config["email"], config["password"])
 
-    async def download_book(self, link: str, dest_dir=None, filename_hint: str = "", authors=None, on_progress=None) -> dict:
+    async def download_book(self, link: str, dest_dir=None, filename_hint: str = "", authors=None, final_name: str = "", on_progress=None) -> dict:
         """Stream one book file to disk through the challenge-aware transport.
 
         ``link`` accepts a full ``/dl/...`` url or a bare download token.
         ``on_progress(done, total)`` is called per received chunk.
-        The file is named ``标题 (作者)`` following the site's own convention;
-        calling it again with an already formatted name changes nothing.
+        名字按站点的 ``标题 (作者)`` 约定来。调用方（下载列表）已经拼好名字时传
+        ``final_name``，客户端不再二次截断，只删掉 Windows 禁用字符以防名字里带路径分隔符；
+        没有 ``final_name`` 才用 ``filename_hint`` 配 ``authors`` 现拼一次。
         """
         self._require_profile()
         if not link:
@@ -308,7 +310,8 @@ class ZlibClient:
         directory.mkdir(parents=True, exist_ok=True)
 
         title = filename_hint or unquote(url.rstrip("/").split("/")[-1])
-        target = directory / book_filename(title, authors)
+        stem = strip_forbidden(final_name) if final_name else book_filename(title, authors)
+        target = directory / stem
         existing = _match_existing(target)
         if existing is not None:
             size = existing.stat().st_size

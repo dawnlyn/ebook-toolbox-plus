@@ -213,8 +213,8 @@ class DownloadManager:
                 created_at=_stamp(),
             )
             created.append(record_id)
-            # 命名只用一次：把原始标题和作者交给下载环节去拼，避免对已合成的名字二次截断
-            self._spawn(record_id, link, title or hint, subdir, domain, authors)
+            # 名字在入队这一刻一次成型（截断标题 → 取作者 → 拼接），下载环节只用它
+            self._spawn(record_id, link, name, subdir, domain)
         return created
 
     @staticmethod
@@ -268,8 +268,8 @@ class DownloadManager:
                     index.setdefault(key, payload)
         return index, True
 
-    def _spawn(self, record_id: int, link: str, hint: str, subdir: str, domain, authors=None) -> None:
-        task = asyncio.create_task(self._run(record_id, link, hint, subdir, domain, authors))
+    def _spawn(self, record_id: int, link: str, name: str, subdir: str, domain) -> None:
+        task = asyncio.create_task(self._run(record_id, link, name, subdir, domain))
         self._tasks[record_id] = task
         task.add_done_callback(lambda finished, key=record_id: self._tasks.pop(key, None))
 
@@ -317,14 +317,7 @@ class DownloadManager:
             error="",
             finished_at="",
         )
-        self._spawn(
-            row["id"],
-            row["link"],
-            row["name"],
-            "",
-            row.get("domain") or "",
-            all_authors(json.loads(row.get("authors") or "[]")),
-        )
+        self._spawn(row["id"], row["link"], row["name"], "", row.get("domain") or "")
         return row["id"]
 
     async def stop(self, record_id: int | None = None) -> dict:
@@ -610,7 +603,7 @@ class DownloadManager:
         except OSError:
             pass
 
-    async def _run(self, record_id: int, link: str, hint: str, subdir: str, domain, authors=None):
+    async def _run(self, record_id: int, link: str, name: str, subdir: str, domain):
         state = {"done": 0, "total": 0, "rate": 0.0, "mark_at": time.monotonic(), "mark_done": 0}
         try:
             async with self._semaphore:
@@ -630,8 +623,7 @@ class DownloadManager:
                     outcome = await client.download_book(
                         target,
                         dest_dir=directory,
-                        filename_hint=hint,
-                        authors=authors,
+                        final_name=name,
                         on_progress=lambda done, total: self._progress(state, done, total),
                     )
                     written = int(outcome.get("bytes") or 0)

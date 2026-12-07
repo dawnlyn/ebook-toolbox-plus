@@ -11,7 +11,7 @@ from unittest import mock
 
 import zlibrary_download_manager as manager
 import zlibrary_download_store as store
-from zlibrary_async_const import ZlibConfigError, book_filename
+from zlibrary_async_const import ZlibConfigError, book_filename, strip_forbidden
 
 
 class FakeClient:
@@ -53,9 +53,15 @@ class FakeClient:
         finally:
             self.inflight -= 1
 
-    async def download_book(self, link, dest_dir=None, filename_hint="", authors=None, on_progress=None):
-        # 与真实客户端一致：名字由 book_filename(标题, 作者) 现算，不对已合成的名字二次截断
-        stem = book_filename(filename_hint, authors) if filename_hint else "book.epub"
+    @staticmethod
+    def _stem(filename_hint, authors, final_name):
+        """与真实客户端一致的取名规则：已成型的名字直接用，不再二次截断。"""
+        if final_name:
+            return strip_forbidden(final_name)
+        return book_filename(filename_hint, authors) if filename_hint else "book.epub"
+
+    async def download_book(self, link, dest_dir=None, filename_hint="", authors=None, final_name="", on_progress=None):
+        stem = self._stem(filename_hint, authors, final_name)
         self.inflight += 1
         self.peak = max(self.peak, self.inflight)
         try:
@@ -326,7 +332,7 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((self.target_dir / wanted).exists())
         self.assertEqual(Path(row["path"]).name, wanted)
 
-    async def test_retry_reuses_the_stored_authors_without_remangling(self):
+    async def test_retry_uses_the_finished_name_from_the_record(self):
         client = FakeClient(self.target_dir, results={"https://z-library.sk/dl/a": "boom"})
         tool = build_manager(self.root, client, limit=2)
         title = "Creatures Thirty Years of Monsters"
@@ -499,14 +505,14 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_snapshot_reports_live_progress(self):
         class SlowClient(FakeClient):
-            async def download_book(self, link, dest_dir=None, filename_hint="", authors=None, on_progress=None):
+            async def download_book(self, link, dest_dir=None, filename_hint="", authors=None, final_name="", on_progress=None):
                 self.inflight += 1
                 self.peak = max(self.peak, self.inflight)
                 on_progress(5, 20)
                 self.progressed = True
                 await asyncio.sleep(0.2)
                 on_progress(20, 20)
-                target = Path(dest_dir) / book_filename(filename_hint, authors)
+                target = Path(dest_dir) / self._stem(filename_hint, authors, final_name)
                 target.write_bytes(b"x" * 20)
                 self.inflight -= 1
                 return {"path": str(target), "bytes": 20, "total": 20, "reused": False}
@@ -588,14 +594,14 @@ class HangingClient(FakeClient):
         self.gate = asyncio.Event()
         self.cancelled = []
 
-    async def download_book(self, link, dest_dir=None, filename_hint="", authors=None, on_progress=None):
+    async def download_book(self, link, dest_dir=None, filename_hint="", authors=None, final_name="", on_progress=None):
         self.inflight += 1
         self.peak = max(self.peak, self.inflight)
         try:
             if on_progress:
                 on_progress(1000, 4000)
             await self.gate.wait()
-            target = Path(dest_dir) / filename_hint
+            target = Path(dest_dir) / self._stem(filename_hint, authors, final_name)
             target.write_bytes(b"x" * 4000)
             return {"path": str(target), "bytes": 4000, "total": 4000, "reused": False}
         except asyncio.CancelledError:

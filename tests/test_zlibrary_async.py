@@ -513,6 +513,29 @@ class BinaryDownloadTests(unittest.TestCase):
 
             self.assertTrue(outcome["path"].replace(BS, "/").endswith("植物知道地球的奥秘 (戴维·比尔林)"))
 
+    def test_final_name_is_used_verbatim(self):
+        # 入队已成型的名字直接用，客户端不再二次截断，作者保持完整
+        transport = self.BinaryTransport()
+        client = self.loggedIn(transport)
+        name = "Mysterious Creatures A Guide to Cryptozoology, 2 Volume Set (George M. Eberhart)"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            client.set_download_dir(temp_dir)
+            outcome = self.run_async(client.download_book("https://x/dl/tok", final_name=name))
+
+            self.assertTrue(outcome["path"].replace(BS, "/").endswith(name))
+
+    def test_final_name_cannot_escape_the_download_directory(self):
+        transport = self.BinaryTransport()
+        client = self.loggedIn(transport)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            client.set_download_dir(temp_dir)
+            outcome = self.run_async(client.download_book("https://x/dl/tok", final_name="..\\..\\evil.epub"))
+
+            written = Path(outcome["path"])
+            self.assertNotIn("/", written.name)
+            self.assertNotIn(BS, written.name)
+            self.assertEqual(written.parent.resolve(), Path(temp_dir).resolve())
+
     def test_progress_callback_is_forwarded(self):
         transport = self.BinaryTransport()
         client = self.loggedIn(transport)
