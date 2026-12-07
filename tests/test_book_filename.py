@@ -69,7 +69,14 @@ class FilenameTests(unittest.TestCase):
 
     def test_title_already_ending_in_parentheses_is_not_appended_twice(self):
         self.assertEqual(book_filename('Death on the Nile (Agatha Christie)', []), 'Death on the Nile (Agatha Christie)')
-        self.assertEqual(book_filename('活着 (余华)', ['余华']), '活着 (余华)')
+        self.assertEqual(book_filename('活着 (Unknown)', []), '活着 (Unknown)')
+
+    def test_a_known_author_still_appends_to_a_parenthesised_title(self):
+        # 站点标题自己就以括号结尾（丛书名），有作者时仍要补上作者，不能被占位守卫挡住
+        self.assertEqual(
+            book_filename('萨勒姆的女巫(小经典系列)', ['阿瑟·米勒']),
+            '萨勒姆的女巫(小经典系列) (阿瑟·米勒)',
+        )
 
 
 if __name__ == '__main__':

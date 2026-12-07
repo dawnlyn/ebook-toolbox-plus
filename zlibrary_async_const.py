@@ -89,13 +89,16 @@ def first_author(authors) -> str:
 def book_filename(title, authors=None) -> str:
     """拼出不带扩展名的 `标题 (作者)`。
 
-    站点没给出作者时用 ``Unknown`` 占位；名字本身已带括号尾缀的原样返回，
-    这样对同一个书名反复调用不会叠出第二段括号。
+    站点没给出作者时用 ``Unknown`` 占位；此时若名字本身已带括号尾缀就原样返回，
+    免得叠出第二段括号——``X (余华)`` 再格式化仍是它自己，而不是 ``X (余华) (Unknown)``。
     """
     stem = shorten_title(title) or FALLBACK_STEM
+    author = first_author(authors)
+    if author:
+        return "%s (%s)" % (stem, author)
     if stem.endswith(")"):
         return stem
-    return "%s (%s)" % (stem, first_author(authors) or UNKNOWN_AUTHOR)
+    return "%s (%s)" % (stem, UNKNOWN_AUTHOR)
 
 
 class ZlibError(Exception):
