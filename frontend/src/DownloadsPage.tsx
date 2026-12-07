@@ -30,7 +30,7 @@ export default function DownloadsPage({ logged, active }: Props) {
   const [directory, setDirectory] = useState('');
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [intervalText, setIntervalText] = useState('10');
+  const [intervalText, setIntervalText] = useState('60');
   const [autoRetry, setAutoRetry] = useState(false);
 
   const load = useCallback(async () => {
