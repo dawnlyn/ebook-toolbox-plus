@@ -9,6 +9,7 @@ counters of running tasks stay in memory and are merged into the snapshot.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 import time
 from datetime import datetime
@@ -17,7 +18,7 @@ from urllib.parse import urlparse
 
 import zlibrary_download_store as store
 from env_config import clamp_concurrency
-from zlibrary_async_const import DOMAIN_CHOICES, ZlibConfigError, book_filename
+from zlibrary_async_const import DOMAIN_CHOICES, UNKNOWN_AUTHOR, ZlibConfigError, book_filename
 
 ALLOWED_DL_PREFIX = "/dl/"
 MAX_ERROR_LENGTH = 300
@@ -63,6 +64,18 @@ def title_key(value) -> str:
 
 def posix_path(value) -> str:
     return str(value).replace("\\", "/")
+
+
+def _file_digest(path: Path) -> str:
+    """整个文件的 md5，用来在同名多本之间确认磁盘上这本到底是哪一本。"""
+    digest = hashlib.md5()
+    try:
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return ""
+    return digest.hexdigest()
 
 
 def sanitize_subdir(raw) -> str:
@@ -237,16 +250,17 @@ class DownloadManager:
         return {"stopped": len(ids), "ids": ids}
 
     async def fix_names(self) -> dict:
-        """Rename finished downloads to ``标题 (作者)`` using the site's own metadata.
+        """把已下载的文件改成 ``标题 (作者)``，作者只认站点自己的数据。
 
-        The author never comes from the record itself: a record can only be wrong the same
-        way the file on disk is. It comes from the book link when the record carries one and
-        otherwise from the site's downloaded-book list, which is walked once per run.
+        记录本身不作为作者来源：记录会错，磁盘上的名字也会以同样的方式错。作者依次取自记录里的
+        书籍链接（``get_by_id`` 精准查询）、站点下载历史（``downloaded_books``，每轮只走一遍，
+        同名多本时按大小、扩展名和 md5 收敛到唯一一本）；两条路都对不上时用 ``Unknown`` 占位，
+        保证每个文件都符合命名规则。从下载历史唯一命中时顺带把该书的 ``/book/<token>`` 回填进
+        ``book_url``，这条记录以后直接走精准查询。
 
-        Records are grouped by their full path, so one file is renamed once and every record
-        pointing at it gets the new path — a file listed twice counts as two operations. Only
-        rows whose name is confirmed against the site are marked ``ok``; unresolved ones stay
-        open so the next click retries them. Metadata queries share the download gate.
+        记录按完整路径分组，一个文件只改一次，指向它的每条记录都同步新路径——同一文件列出两次
+        就是两次操作。作者确定的行标 ``ok``；占位行保持未标，之后还能重新判定。下载历史整轮没
+        拉到时不做任何占位改名，留到下次。元信息请求共用下载闸门。
         """
         rows = [
             row
@@ -259,8 +273,7 @@ class DownloadManager:
             "already": 0,
             "failed": 0,
             "skipped": 0,
-            "unmatched": 0,
-            "ambiguous": 0,
+            "unknown": 0,
         }
         if not rows:
             return summary
@@ -275,24 +288,29 @@ class DownloadManager:
             summary[outcome] += len(group)
         return summary
 
-    async def author_index(self) -> dict:
-        """``{归一化标题: {作者串: 站点标题}}``，取自站点自己的已下载书目。"""
+    async def author_index(self):
+        """``{归一化标题: [站点下载历史条目, …]}``；整轮拉取失败返回 ``None``。"""
         try:
             client = await self._resolve_client(None)
             entries = await client.downloaded_books()
         except Exception:
-            return {}
+            return None
         index = {}
         for entry in entries or []:
             title = str(entry.get("title") or "").strip()
             if not title:
                 continue
-            index.setdefault(title_key(title), {})[str(entry.get("author") or "").strip()] = title
+            index.setdefault(title_key(title), []).append(entry)
         return index
 
-    def _author_from_index(self, index: dict, name: str, stem: str):
-        """站点书目里这本书的作者；查不到返回 ``None``，同名不同作者返回 ``"ambiguous"``。"""
-        found = {}
+    @staticmethod
+    def _candidates_for(index, name, stem) -> list:
+        """下载历史里标题对得上的条目，按 ``href``/``id`` 去重。
+
+        记录名可能被旧规则截断过（连省略号都没有），所以精确键找不到时，够长的键改用前缀找。
+        """
+        if not index:
+            return []
         probes = []
         for value in (name, stem):
             raw = str(value or "").strip()
@@ -300,25 +318,65 @@ class DownloadManager:
             stripped = AUTHOR_TAIL.sub("", raw).strip()
             if stripped and stripped != raw:
                 probes.append(stripped)
+
+        found, seen = [], set()
         for raw in probes:
             key = title_key(raw)
             if not key:
                 continue
             if key in index:
-                found.update(index[key])
+                buckets = [index[key]]
             elif len(key) >= PREFIX_MIN_KEY:
-                # 记录名可能被旧规则硬截断过（没有省略号），够长的键按前缀找
-                for title, entry in index.items():
-                    if title.startswith(key):
-                        found.update(entry)
-        if not found:
-            return None
-        if len(found) > 1:
-            return "ambiguous"
-        return next(iter(found.items()))
+                buckets = [entries for title, entries in index.items() if title.startswith(key)]
+            else:
+                buckets = []
+            for entries in buckets:
+                for entry in entries:
+                    marker = str(entry.get("href") or entry.get("id") or "") or (
+                        str(entry.get("title") or ""),
+                        str(entry.get("author") or ""),
+                    )
+                    if marker in seen:
+                        continue
+                    seen.add(marker)
+                    found.append(entry)
+        return found
 
-    async def _index(self) -> dict:
-        """本轮共享的站点书目；第一次有人需要时才拉，之后复用同一个结果。"""
+    @staticmethod
+    def _distinct_authors(entries) -> int:
+        """这几条条目里出现了几位不同的第一位作者。"""
+        return len({first_listed_author(entry.get("author")) for entry in entries})
+
+    async def _resolve_candidate(self, candidates, source: Path):
+        """同名多本时定位到底是哪一本：作者本来就唯一，再比大小与扩展名，最后比 md5；分不出返回 ``None``。"""
+        if not candidates:
+            return None
+        if self._distinct_authors(candidates) <= 1:
+            return candidates[0]
+
+        try:
+            size = source.stat().st_size
+        except OSError:
+            size = None
+        ext = source.suffix.lstrip(".").lower()
+        picks = [
+            entry
+            for entry in candidates
+            if size is not None
+            and entry.get("filesize") == size
+            and (not ext or str(entry.get("extension") or "").lower() == ext)
+        ]
+        if picks and self._distinct_authors(picks) == 1:
+            return picks[0]
+
+        digest = await asyncio.to_thread(_file_digest, source)
+        picks = [entry for entry in candidates if digest and str(entry.get("md5") or "").lower() == digest]
+        if picks and self._distinct_authors(picks) == 1:
+            return picks[0]
+        return None
+
+    async def _index(self):
+        """本轮共享的站点下载历史；第一次有人需要时才拉，之后复用同一个结果（失败结果也复用）。"""
         if getattr(self, "_author_index_task", None) is None:
             self._author_index_task = asyncio.ensure_future(self.author_index())
         return await self._author_index_task
@@ -336,22 +394,41 @@ class DownloadManager:
             return "skipped"
 
         wanted = await self._metadata_name(first, source)
-        if not wanted:
-            index = await self._index()
-            hit = self._author_from_index(index, first.get("name") or "", source.stem)
-            if hit == "ambiguous":
-                self._mark_rows(rows, "", "站点书目里同名不同作者，未擅自动手")
-                return "ambiguous"
-            if hit:
-                author, title = hit
-                wanted = book_filename(title, [first_listed_author(author)])
-        if not wanted:
-            self._mark_rows(rows, "", "站点已下载书目里没有这本书，无法确定作者")
-            return "unmatched"
+        if wanted:
+            return self._apply_name(rows, source, wanted, "ok", "")
 
+        index = await self._index()
+        if index is None:
+            # 下载历史整轮没拉到，据此判定「没有作者」会把真实作者冲掉，本轮不动
+            self._mark_rows(rows, "", "站点下载历史没拉到，本轮未处理")
+            return "skipped"
+
+        hit = await self._resolve_candidate(
+            self._candidates_for(index, first.get("name") or "", source.stem), source
+        )
+        if hit is not None:
+            author = first_listed_author(hit.get("author"))
+            title = str(hit.get("title") or "").strip() or source.stem
+            return self._apply_name(
+                rows,
+                source,
+                book_filename(title, [author] if author else []),
+                "ok" if author else "",
+                "" if author else "站点下载历史里这本书没有作者，按 Unknown 占位",
+                book_url=str(hit.get("href") or ""),
+            )
+
+        # 同名多本分不出，或历史里根本没有这本书：按 Unknown 落名，行仍留未标以便以后重判。
+        # 磁盘名字本身已带括号尾缀的不去剥它（那可能是书名的一部分），只给干净书名补占位。
+        wanted = book_filename(source.stem, [])
+        return self._apply_name(rows, source, wanted, "", "站点下载历史里对不上唯一一本，按 Unknown 占位")
+
+    def _apply_name(self, rows, source: Path, wanted: str, state: str, error: str, book_url: str = "") -> str:
+        """按结论改名并写回每条记录；名字已经对上的不碰文件。"""
+        placeholder = wanted.endswith("(%s)" % UNKNOWN_AUTHOR)
         if source.stem == wanted:
-            self._mark_rows(rows, "ok", "", name=wanted, path=posix_path(source))
-            return "already"
+            self._mark_rows(rows, state, error, name=wanted, path=posix_path(source), book_url=book_url)
+            return "unknown" if placeholder else "already"
 
         target = source.with_name(wanted + source.suffix)
         if target.exists():
@@ -363,8 +440,8 @@ class DownloadManager:
             self._mark_rows(rows, "failed", f"重命名失败：{exc}")
             return "failed"
 
-        self._mark_rows(rows, "ok", "", name=wanted, path=posix_path(target))
-        return "renamed"
+        self._mark_rows(rows, state, error, name=wanted, path=posix_path(target), book_url=book_url)
+        return "unknown" if placeholder else "renamed"
 
     async def _metadata_name(self, row: dict, source: Path) -> str:
         """Authoritative ``标题 (作者)`` from the site, only when the record has a book link."""
@@ -384,14 +461,16 @@ class DownloadManager:
             return ""
         return book_filename(title, detail.get("authors"))
 
-    def _mark_rows(self, rows: list[dict], state: str, error: str, name: str = "", path: str = "") -> None:
-        """Write the same verdict, name and full path onto every record of the group."""
+    def _mark_rows(self, rows: list[dict], state: str, error: str, name: str = "", path: str = "", book_url: str = "") -> None:
+        """把同一个结论、名字、完整路径和书籍链接写到该组的每条记录上。"""
         for row in rows:
             fields = {"name_fixed": state, "error": error}
             if name:
                 fields["name"] = name
             if path:
                 fields["path"] = path
+            if book_url:
+                fields["book_url"] = book_url
             store.update_download(self.db_path, row["id"], **fields)
 
     @staticmethod

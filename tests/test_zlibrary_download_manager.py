@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import sqlite3
 import tempfile
 import time
@@ -658,8 +659,8 @@ class FixNamesTests(unittest.IsolatedAsyncioTestCase):
         )
         return record_id, path
 
-    def entry(self, title, author):
-        return {"title": title, "author": author}
+    def entry(self, title, author, **extra):
+        return {"title": title, "author": author, **extra}
 
     def test_title_key_ignores_replaced_separators(self):
         self.assertEqual(manager.title_key("Bats: An Illustrated Guide"), manager.title_key("Bats_ An Illustrated Guide"))
@@ -691,30 +692,86 @@ class FixNamesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary["renamed"], 1)
         self.assertTrue((self.books / "哈利波特全集 (Rowling J.K).epub").exists())
 
-    async def test_same_title_with_different_authors_is_left_alone(self):
+    async def test_same_title_is_split_by_file_size(self):
+        self.client.downloaded = [
+            self.entry("活着", "余华", href="/book/TOKA/活着.html", filesize=4, extension="epub"),
+            self.entry("活着", "牛大春", href="/book/TOKB/活着.html", filesize=999, extension="epub"),
+        ]
+        record_id, path = self.seed("活着.epub")
+
+        summary = await self.tool.fix_names()
+        row = store.fetch_downloads(self.tool.db_path)[0]
+
+        self.assertEqual(summary["renamed"], 1)
+        self.assertTrue((self.books / "活着 (余华).epub").exists())
+        self.assertEqual(row["name_fixed"], "ok")
+        self.assertEqual(row["book_url"], "/book/TOKA/活着.html")
+
+    async def test_same_title_is_split_by_md5(self):
+        digest = hashlib.md5(b"body").hexdigest()
+        self.client.downloaded = [
+            self.entry("蚂蚁的世界", "作者甲", md5="0" * 32, filesize=4, extension="epub"),
+            self.entry("蚂蚁的世界", "作者乙", md5=digest, filesize=4, extension="epub"),
+        ]
+        self.seed("蚂蚁的世界.epub")
+
+        summary = await self.tool.fix_names()
+
+        self.assertEqual(summary["renamed"], 1)
+        self.assertTrue((self.books / "蚂蚁的世界 (作者乙).epub").exists())
+
+    async def test_same_title_indistinguishable_falls_back_to_unknown(self):
         self.client.downloaded = [self.entry("活着", "余华"), self.entry("活着", "牛大春")]
         _record_id, path = self.seed("活着.epub")
 
         summary = await self.tool.fix_names()
         row = store.fetch_downloads(self.tool.db_path)[0]
 
-        self.assertEqual(summary["ambiguous"], 1)
+        self.assertEqual(summary["unknown"], 1)
         self.assertEqual(summary["renamed"], 0)
+        self.assertFalse(path.exists())
+        self.assertTrue((self.books / "活着 (Unknown).epub").exists())
+        self.assertEqual(row["name"], "活着 (Unknown)")
+        # 占位行不标 ok，以后能重新判定
+        self.assertEqual(row["name_fixed"], "")
+        self.assertIn("Unknown", row["error"])
+
+    async def test_placeholder_does_not_strip_an_existing_parenthesised_tail(self):
+        self.client.downloaded = [self.entry("别的书", "某人")]
+        _record_id, path = self.seed("萨勒姆的女巫(小经典系列).epub")
+
+        summary = await self.tool.fix_names()
+        row = store.fetch_downloads(self.tool.db_path)[0]
+
+        # 磁盘名字已经带括号尾缀，占位规则不去拆它，也不改名
+        self.assertEqual(summary["already"], 1)
+        self.assertEqual(summary["unknown"], 0)
         self.assertTrue(path.exists())
         self.assertEqual(row["name_fixed"], "")
-        self.assertIn("同名不同作者", row["error"])
 
-    async def test_record_absent_from_the_site_list_is_reported(self):
+    async def test_site_entry_without_author_uses_the_placeholder(self):
+        self.client.downloaded = [self.entry("活着", "")]
+        self.seed("活着.epub")
+
+        summary = await self.tool.fix_names()
+        row = store.fetch_downloads(self.tool.db_path)[0]
+
+        self.assertEqual(summary["unknown"], 1)
+        self.assertTrue((self.books / "活着 (Unknown).epub").exists())
+        self.assertIn("没有作者", row["error"])
+
+    async def test_record_absent_from_the_site_list_is_named_unknown(self):
         self.client.downloaded = [self.entry("别的书", "某人")]
         _record_id, path = self.seed("查不到的书.epub")
 
         summary = await self.tool.fix_names()
         row = store.fetch_downloads(self.tool.db_path)[0]
 
-        self.assertEqual(summary["unmatched"], 1)
-        self.assertTrue(path.exists())
+        self.assertEqual(summary["unknown"], 1)
+        self.assertFalse(path.exists())
+        self.assertTrue((self.books / "查不到的书 (Unknown).epub").exists())
         self.assertEqual(row["name_fixed"], "")
-        self.assertIn("无法确定作者", row["error"])
+        self.assertIn("对不上", row["error"])
 
     async def test_book_link_metadata_wins_over_the_list(self):
         self.client.downloaded = [self.entry("活着", "错误作者")]
@@ -749,7 +806,7 @@ class FixNamesTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.client.downloaded_calls, 1)
         self.assertEqual(summary["renamed"], 2)
-        self.assertEqual(summary["unmatched"], 1)
+        self.assertEqual(summary["unknown"], 1)
 
     async def test_duplicate_records_of_one_file_are_updated_together(self):
         self.client.downloaded = [self.entry("活着", "余华")]
@@ -866,9 +923,12 @@ class FixNamesTests(unittest.IsolatedAsyncioTestCase):
         summary = await self.tool.fix_names()
         row = store.fetch_downloads(self.tool.db_path)[0]
 
-        self.assertEqual(summary["unmatched"], 1)
+        # 历史没拉到不等于「没有作者」，不能据此把真实作者冲掉
+        self.assertEqual(summary["skipped"], 1)
+        self.assertEqual(summary["unknown"], 0)
         self.assertTrue(path.exists())
         self.assertEqual(row["name_fixed"], "")
+        self.assertIn("没拉到", row["error"])
 
     async def test_reset_name_marks_reopens_every_verdict(self):
         self.client.downloaded = [self.entry("活着", "余华")]
