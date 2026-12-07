@@ -120,6 +120,8 @@ async def get_zlib_client_for_state(state, domain: str | None = None) -> ZlibCli
         client = ZlibClient(proxies=proxies or None, domain=host)
         state.zlib_client = client
         state.zlib_fingerprint = fingerprint
+        # 新建客户端时先试上一次留下的身份 cookie，没过期就不用再点登录
+        await client.restore_session()
     return client
 
 
@@ -441,6 +443,16 @@ async def zlib_fulltext(
 async def zlib_book(request: Request, book_id: str = "", domain: str = None):
     async def handler(client: ZlibClient):
         return {"book": await client.get_by_id(book_id)}
+
+    return await zlib_view(request, domain, handler)
+
+
+@app.get("/api/zlib/session")
+async def zlib_session(request: Request, domain: str = None):
+    """当前登录态：后端会先试上一次存下的身份 cookie，没过期就无需再点登录。"""
+
+    async def handler(client: ZlibClient):
+        return {"logged_in": bool(client.logged_in), "profile": client.profile}
 
     return await zlib_view(request, domain, handler)
 

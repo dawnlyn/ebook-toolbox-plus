@@ -139,6 +139,11 @@ class CurlTransport:
             "transport": self.name,
         }
 
+    async def adopt_cookies(self, pairs: dict, host: str) -> None:
+        """把保存下来的身份 cookie 灌进会话，让重启后不必重新登录。"""
+        session = await self._ensure_session()
+        self._absorb(session, pairs, host)
+
     async def close(self):
         session, self._session = self._session, None
         if session is not None and hasattr(session, "__aexit__"):
@@ -401,6 +406,10 @@ class Transport:
         self.last_status = self.curl.last_status
         self.waf_solved = self.curl.waf_solved
         return result
+
+    async def adopt_cookies(self, pairs: dict, host: str) -> None:
+        """身份 cookie 只灌进 curl 通道；浏览器通道由它自己的会话负责。"""
+        await self.curl.adopt_cookies(pairs, host)
 
     async def close(self):
         await self.curl.close()

@@ -163,6 +163,18 @@ class CurlTransportTests(unittest.TestCase):
         self.run_async(transport.close())
         self.assertTrue(session.closed)
 
+    def test_adopt_cookies_loads_a_saved_identity(self):
+        session = FakeSession([])
+        transport = tr.CurlTransport(session_factory=lambda: session)
+
+        self.run_async(transport.adopt_cookies({"remix_userid": "42", "remix_userkey": "rk"}, "z-library.sk"))
+
+        self.assertEqual(session.cookies["remix_userid"], "42")
+        self.assertEqual(session.cookies["remix_userkey"], "rk")
+        self.assertEqual(session.cookies.meta("remix_userkey")["domain"], "z-library.sk")
+        self.assertEqual(session.calls, [])
+        self.run_async(transport.close())
+
     def test_challenge_is_solved_then_retried_once(self):
         original = os.getcwd()
         scratch = tempfile.mkdtemp()
@@ -380,6 +392,18 @@ class TransportFallbackTests(unittest.TestCase):
         result = self.run_async(transport.fetch("https://z-library.sk/"))
 
         self.assertEqual(result["transport"], "curl")
+        self.assertEqual(browser.calls, [])
+        self.assertFalse(transport.used_browser)
+        self.run_async(transport.close())
+
+    def test_adopt_cookies_reaches_only_the_curl_channel(self):
+        browser = FakeBrowser(html=REAL_HTML, cookies={"remix_userid": "999"})
+        session = FakeSession([])
+        transport = tr.Transport(session_factory=lambda: session, browser_factory=lambda: browser)
+
+        self.run_async(transport.adopt_cookies({"remix_userid": "42", "remix_userkey": "rk"}, "z-library.sk"))
+
+        self.assertEqual(session.cookies["remix_userid"], "42")
         self.assertEqual(browser.calls, [])
         self.assertFalse(transport.used_browser)
         self.run_async(transport.close())

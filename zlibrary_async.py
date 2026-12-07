@@ -11,6 +11,7 @@ configuration arrives via ``proxies`` or through :meth:`ZlibClient.from_env`.
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import date
 from pathlib import Path
 from urllib.parse import quote, unquote
@@ -57,6 +58,8 @@ LOGIN_PAYLOAD = {
 
 REMIX_COOKIES = ("remix_userid", "remix_userkey")
 FALLBACK_DOWNLOAD_DIR = Path(__file__).resolve().parent / "output" / "zlibrary"
+# 身份 cookie 的本地缓存：后端重启后先复用它，不必再打登录接口
+SESSION_FILE = Path(__file__).resolve().parent / "output" / "zlib_session.json"
 
 
 def _as_query_values(values, kind) -> list:
@@ -195,15 +198,94 @@ class ZlibClient:
 
         self.cookies = {k: v for k, v in (response.get("cookies") or {}).items()}
         self.logged_in = True
+        self.profile = self._describe_session(response.get("transport"))
+        await self.save_session()
+        return self.profile
+
+    def _describe_session(self, transport) -> dict:
+        """当前身份 cookie 的可展示形态——key 只留前四位与长度，不外传完整凭据。"""
         key = self.cookies.get("remix_userkey", "")
-        self.profile = {
+        return {
             "logged_in": True,
             "remix_userid": self.cookies.get("remix_userid", ""),
             "remix_userkey_present": bool(key),
             "remix_userkey_masked": ("%s…(%d chars)" % (key[:4], len(key))) if key else "",
-            "transport": response.get("transport"),
+            "transport": transport,
         }
-        return self.profile
+
+    @staticmethod
+    def session_file() -> Path:
+        return SESSION_FILE
+
+    async def save_session(self) -> None:
+        """把两项身份 cookie 写进会话文件；缺任何一项就不落盘，免得存下半套废凭据。"""
+        pairs = {name: str(self.cookies.get(name) or "") for name in REMIX_COOKIES}
+        if not all(pairs.values()):
+            return
+        try:
+            SESSION_FILE.parent.mkdir(parents=True, exist_ok=True)
+            SESSION_FILE.write_text(json.dumps(pairs, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    async def restore_session(self) -> bool:
+        """会话文件里的身份还有效就直接接着用，不需要再点登录。
+
+        只在后端新建客户端时调用一次：文件缺失、内容不成套、或站点确认已过期，都清掉文件
+        并保持未登录，之后的登录交给用户，不再反复试探。
+        """
+        if self.logged_in:
+            return True
+        if not SESSION_FILE.is_file():
+            return False
+        try:
+            payload = json.loads(SESSION_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(payload, dict):
+            return False
+
+        pairs = {name: str(payload.get(name) or "") for name in REMIX_COOKIES}
+        if not all(pairs.values()):
+            return False
+
+        await self.transport.adopt_cookies(pairs, self.domain)
+        self.cookies = pairs
+        self.logged_in = True
+        alive = await self.session_alive()
+        if alive:
+            self.profile = self._describe_session("session")
+            return True
+        if alive is None:
+            # 断网或被墙住不代表身份作废：这次按未登录处理，但保留会话文件
+            self.cookies = {}
+            self.profile = None
+            self.logged_in = False
+            return False
+        await self.logout()
+        return False
+
+    async def session_alive(self):
+        """读一次自己的主页接口验证身份 cookie。
+
+        返回 ``True`` 表示仍有效，``False`` 表示站点明确不认（该清掉废凭据了），
+        ``None`` 表示压根没问到（断网、503/513 一类），不能据此判定过期。
+        """
+        try:
+            response = await self.transport.fetch(self.mirror + EAPI_PROFILE_PATH)
+        except ZlibError:
+            return None
+
+        status = response.get("status")
+        try:
+            document = _json_object(response.get("html") or "", "profile response")
+        except ParseFailed:
+            return None if status in (429, 503, 513, 517) else False
+        if status in (401, 403):
+            return False
+
+        user = document.get("user") or {}
+        return bool(user.get("id") or user.get("downloads_limit"))
 
     async def login_from_env(self, env_path=None) -> dict:
         config = load_zlibrary_env(env_path)
@@ -248,6 +330,10 @@ class ZlibClient:
         self.cookies = {}
         self.profile = None
         self.logged_in = False
+        try:
+            SESSION_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     async def search(
         self,

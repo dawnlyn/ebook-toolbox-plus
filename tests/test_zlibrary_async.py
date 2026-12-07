@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 
 from zlibrary_async import ZlibClient
+import zlibrary_async
 from zlibrary_async_const import (
         EmptyQueryError,
     Extension,
@@ -36,6 +37,7 @@ class FakeTransport:
     def __init__(self, script):
         self.script = dict(script)
         self.calls = []
+        self.adopted = {}
         self.name = "fake"
         self.used_browser = False
 
@@ -51,6 +53,10 @@ class FakeTransport:
                         "cookies": {"remix_userid": "4242", "remix_userkey": "rk"},
                         "transport": "fake"}
         raise AssertionError("unscripted url: %s" % url)
+
+    async def adopt_cookies(self, pairs, host):
+        self.adopted = dict(pairs)
+        self.adopted_host = host
 
     async def close(self):
         return None
@@ -622,6 +628,103 @@ class NoSideEffectTests(unittest.TestCase):
             asyncio.run(client.close())
         finally:
             os.chdir(original)
+
+
+class SessionFileTests(unittest.IsolatedAsyncioTestCase):
+    PROFILE = json.dumps({"success": 1, "user": {"id": 15607485, "downloads_today": 9, "downloads_limit": 999}})
+
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp.cleanup)
+        self.path = Path(self._temp.name) / "zlib_session.json"
+        self.default_path = zlibrary_async.SESSION_FILE
+        self.addCleanup(setattr, zlibrary_async, "SESSION_FILE", self.default_path)
+        zlibrary_async.SESSION_FILE = self.path
+
+    def store(self, pairs=None):
+        self.path.write_text(json.dumps(pairs if pairs is not None else {"remix_userid": "4242", "remix_userkey": "rk"}), encoding="utf-8")
+
+    def client(self, script):
+        transport = FakeTransport(script)
+        return ZlibClient(domain="z-library.sk", transport=transport), transport
+
+    async def test_login_writes_the_identity_to_disk(self):
+        client, _transport = self.client({"/rpc.php": json.dumps({"response": {}})})
+
+        await client.login("someone@example.com", "secret")
+
+        self.assertEqual(
+            json.loads(self.path.read_text(encoding="utf-8")),
+            {"remix_userid": "4242", "remix_userkey": "rk"},
+        )
+
+    async def test_restore_reuses_the_stored_identity_without_logging_in(self):
+        self.store()
+        client, transport = self.client({"/eapi/user/profile": self.PROFILE})
+
+        self.assertTrue(await client.restore_session())
+        self.assertTrue(client.logged_in)
+        self.assertEqual(client.profile["transport"], "session")
+        self.assertEqual(client.profile["remix_userid"], "4242")
+        self.assertEqual(transport.adopted, {"remix_userid": "4242", "remix_userkey": "rk"})
+        self.assertEqual(transport.adopted_host, "z-library.sk")
+        self.assertEqual([call for call in transport.calls if call[0] == "POST"], [])
+
+    async def test_rejected_identity_clears_the_file(self):
+        self.store()
+        client, transport = self.client({"/eapi/user/profile": (401, '{"success":0}')})
+
+        self.assertFalse(await client.restore_session())
+        self.assertFalse(client.logged_in)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(len(transport.calls), 1)
+
+    async def test_unreachable_site_keeps_the_file(self):
+        self.store()
+        client, transport = self.client({"/eapi/user/profile": (513, "<html>Verifying your browser</html>")})
+
+        self.assertFalse(await client.restore_session())
+        self.assertFalse(client.logged_in)
+        self.assertTrue(self.path.exists())
+
+    async def test_half_credentials_are_not_used_at_all(self):
+        self.store({"remix_userid": "4242"})
+        client, transport = self.client({"/eapi/user/profile": self.PROFILE})
+
+        self.assertFalse(await client.restore_session())
+        self.assertEqual(transport.calls, [])
+        self.assertEqual(transport.adopted, {})
+
+    async def test_missing_file_needs_no_request(self):
+        client, transport = self.client({"/eapi/user/profile": self.PROFILE})
+
+        self.assertFalse(await client.restore_session())
+        self.assertEqual(transport.calls, [])
+
+    async def test_already_logged_in_skips_the_probe(self):
+        client, transport = self.client({})
+        client.logged_in = True
+
+        self.assertTrue(await client.restore_session())
+        self.assertEqual(transport.calls, [])
+
+    async def test_logout_removes_the_file(self):
+        client, _transport = self.client({"/rpc.php": json.dumps({"response": {}})})
+        await client.login("someone@example.com", "secret")
+        self.assertTrue(self.path.exists())
+
+        await client.logout()
+
+        self.assertFalse(self.path.exists())
+        self.assertFalse(client.logged_in)
+
+    async def test_close_keeps_the_file_for_the_next_start(self):
+        client, _transport = self.client({"/rpc.php": json.dumps({"response": {}})})
+        await client.login("someone@example.com", "secret")
+
+        await client.close()
+
+        self.assertTrue(self.path.exists())
 
 
 if __name__ == "__main__":
