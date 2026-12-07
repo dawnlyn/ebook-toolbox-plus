@@ -32,6 +32,9 @@ _COLUMNS = (
     "finished_at",
     "book_url",
     "name_fixed",
+    "book_id",
+    "title",
+    "authors",
 )
 
 # 数字列必须有数字默认值，否则未上报过进度的记录会存成空串
@@ -41,6 +44,9 @@ _DEFAULTS = {"bytes_done": 0, "bytes_total": 0}
 _ADDED_COLUMNS = (
     ("book_url", "TEXT NOT NULL DEFAULT ''"),
     ("name_fixed", "TEXT NOT NULL DEFAULT ''"),
+    ("book_id", "TEXT NOT NULL DEFAULT ''"),
+    ("title", "TEXT NOT NULL DEFAULT ''"),
+    ("authors", "TEXT NOT NULL DEFAULT ''"),
 )
 
 SCHEMA = """

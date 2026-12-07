@@ -86,6 +86,20 @@ def first_author(authors) -> str:
     return ""
 
 
+def all_authors(authors) -> list[str]:
+    """按站点给的顺序取全部作者名（用于入库留存，命名仍只取第一位）。
+
+    条目形态与 :func:`first_author` 相同：字符串，或带 ``author`` 键的字典；空值丢弃，同名重复只留一次。
+    """
+    out = []
+    for entry in authors or []:
+        name = entry if isinstance(entry, str) else str((entry or {}).get("author") or "")
+        name = strip_forbidden(name)
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
 def book_filename(title, authors=None) -> str:
     """拼出不带扩展名的 `标题 (作者)`。
 

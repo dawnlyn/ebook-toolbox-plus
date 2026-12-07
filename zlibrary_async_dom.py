@@ -370,6 +370,11 @@ def parse_download_history_page(html: str, mirror: str) -> list:
         item = BookItem(mirror=mirror)
         item["name"] = _text(row.find("div", {"class": "book-title"}))
 
+        # 行上的 data-item_id 就是站点的数字书号（实测与 /eapi/book/<token> 的 book.id 一致）
+        item_id = row.get("data-item_id")
+        if item_id:
+            item["id"] = item_id.strip()
+
         # The date cell carries the same date twice (wide and narrow layouts)
         # plus a separate time paragraph; take the wide form and keep time apart.
         cell = row.find("td", {"class": "lg-w-120"})

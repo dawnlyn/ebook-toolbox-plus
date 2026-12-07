@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import json
 import sqlite3
 import tempfile
 import time
@@ -277,6 +278,33 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
             sorted(p.name for p in self.target_dir.iterdir()),
             ["a.epub (Unknown)", "b.epub (Unknown)", "c.epub (Unknown)"],
         )
+
+    async def test_enqueue_remembers_id_title_and_every_author(self):
+        client = FakeClient(self.target_dir)
+        tool = build_manager(self.root, client, limit=2)
+
+        await tool.enqueue([
+            {
+                "link": "https://z-library.sk/dl/a",
+                "filename_hint": "植物知道地球的奥秘",
+                "title": "植物知道地球的奥秘（讲述植物进化故事的经典博物学著作）",
+                "authors": [{"author": "戴维·比尔林"}, {"author": "第二作者"}],
+                "book_id": 4968829,
+                "book_ref": "https://z-library.sk/book/TOK9/x.html",
+            },
+            {"link": "https://z-library.sk/dl/b"},
+        ])
+        await tool.wait_all()
+        rows = {row["link"]: row for row in store.fetch_downloads(tool.db_path)}
+
+        kept = rows["https://z-library.sk/dl/a"]
+        self.assertEqual(kept["book_id"], "4968829")
+        self.assertEqual(kept["title"], "植物知道地球的奥秘（讲述植物进化故事的经典博物学著作）")
+        self.assertEqual(json.loads(kept["authors"]), ["戴维·比尔林", "第二作者"])
+        # 命名仍按第一位作者，留存字段不参与截断
+        self.assertEqual(kept["name"], "植物知道地球的奥秘 (戴维·比尔林)")
+        bare = rows["https://z-library.sk/dl/b"]
+        self.assertEqual((bare["book_id"], bare["title"], bare["authors"]), ("", "", "[]"))
 
     async def test_concurrency_gate_is_respected(self):
         client = FakeClient(self.target_dir)
@@ -1061,6 +1089,43 @@ class LocalMatchTests(unittest.TestCase):
 
     def test_missing_directory_yields_nothing(self):
         self.assertEqual(manager.DownloadManager.local_stems(self.root / "absent"), set())
+
+
+class StoreSchemaTests(unittest.TestCase):
+    LEGACY_TABLE = """
+        CREATE TABLE downloads (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL DEFAULT '',
+            link TEXT NOT NULL DEFAULT '',
+            path TEXT NOT NULL DEFAULT '',
+            domain TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'queued',
+            bytes_done INTEGER NOT NULL DEFAULT 0,
+            bytes_total INTEGER NOT NULL DEFAULT 0,
+            error TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT '',
+            finished_at TEXT NOT NULL DEFAULT ''
+        );
+    """
+
+    def test_old_database_grows_the_missing_columns(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = Path(temp) / "downloads.sqlite3"
+            with closing(sqlite3.connect(db)) as conn:
+                conn.execute(self.LEGACY_TABLE)
+                conn.commit()
+
+            store.insert_download(db, name="x", link="l", book_id="25019004", title="标题", authors='["甲","乙"]')
+            row = store.fetch_downloads(db)[0]
+
+            self.assertEqual(row["book_id"], "25019004")
+            self.assertEqual(row["title"], "标题")
+            self.assertEqual(row["authors"], '["甲","乙"]')
+            self.assertEqual(row["book_url"], "")
+            self.assertEqual(row["name_fixed"], "")
+            with closing(sqlite3.connect(db)) as conn:
+                columns = {info[1] for info in conn.execute("PRAGMA table_info(downloads)")}
+            self.assertTrue({"book_url", "name_fixed", "book_id", "title", "authors"} <= columns)
 
 
 if __name__ == "__main__":

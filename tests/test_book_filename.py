@@ -1,6 +1,6 @@
 import unittest
 
-from zlibrary_async_const import book_filename, shorten_title, strip_forbidden
+from zlibrary_async_const import all_authors, book_filename, shorten_title, strip_forbidden
 
 
 class StripTests(unittest.TestCase):
@@ -77,6 +77,21 @@ class FilenameTests(unittest.TestCase):
             book_filename('萨勒姆的女巫(小经典系列)', ['阿瑟·米勒']),
             '萨勒姆的女巫(小经典系列) (阿瑟·米勒)',
         )
+
+
+class AuthorListTests(unittest.TestCase):
+    def test_every_name_is_kept_in_the_site_order(self):
+        self.assertEqual(all_authors(['余华', '牛大春']), ['余华', '牛大春'])
+
+    def test_dict_shape_and_blank_entries_are_normalized(self):
+        self.assertEqual(all_authors([{'author': '戴维·比尔林'}, {'author': '   '}, '第二人']), ['戴维·比尔林', '第二人'])
+
+    def test_repeats_are_dropped_and_forbidden_characters_removed(self):
+        self.assertEqual(all_authors(['a/b', 'a/b', '']), ['ab'])
+
+    def test_no_authors_yields_an_empty_list(self):
+        self.assertEqual(all_authors(None), [])
+        self.assertEqual(all_authors([]), [])
 
 
 if __name__ == '__main__':

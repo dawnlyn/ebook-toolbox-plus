@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 import time
 from datetime import datetime
@@ -18,7 +19,13 @@ from urllib.parse import urlparse
 
 import zlibrary_download_store as store
 from env_config import clamp_concurrency
-from zlibrary_async_const import DOMAIN_CHOICES, UNKNOWN_AUTHOR, ZlibConfigError, book_filename
+from zlibrary_async_const import (
+    DOMAIN_CHOICES,
+    UNKNOWN_AUTHOR,
+    ZlibConfigError,
+    all_authors,
+    book_filename,
+)
 
 ALLOWED_DL_PREFIX = "/dl/"
 MAX_ERROR_LENGTH = 300
@@ -159,23 +166,30 @@ class DownloadManager:
         for entry in items:
             if isinstance(entry, dict):
                 link = str(entry.get("link") or "").strip()
-                title = str(entry.get("filename_hint") or "").strip()
-                authors = entry.get("authors") or []
+                hint = str(entry.get("filename_hint") or "").strip()
+                authors = all_authors(entry.get("authors") or [])
                 book_url = str(entry.get("book_ref") or "").strip()
+                # 站点的数字书号（搜索/书单卡片、历史行的 data-item_id），后续取数按它查
+                book_id = str(entry.get("book_id") or "").strip()
+                # 标题原样留存，不参与 64 字截断，命名之外的场合还能用
+                title = str(entry.get("title") or "").strip() or hint
             else:
                 link = str(entry or "").strip()
-                title, authors, book_url = "", [], ""
+                hint, authors, book_url, book_id, title = "", [], "", "", ""
             if not link:
                 raise ZlibConfigError("下载入口不能为空")
 
             # 记录里存最终命名（标题 (作者)），文件名修复与临时文件清理都按它比对
-            name = book_filename(title, authors) if (title or authors) else ""
+            name = book_filename(hint, authors) if (hint or authors) else ""
             record_id = store.insert_download(
                 self.db_path,
                 name=name,
                 link=link,
                 domain=domain or "",
                 book_url=book_url,
+                book_id=book_id,
+                title=title,
+                authors=json.dumps(authors, ensure_ascii=False),
                 status="queued",
                 created_at=_stamp(),
             )
