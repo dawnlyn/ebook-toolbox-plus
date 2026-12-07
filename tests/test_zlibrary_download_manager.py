@@ -865,6 +865,12 @@ class FixNamesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.first_listed_author("Qian Yi"), "Qian Yi")
         self.assertEqual(manager.first_listed_author(""), "")
 
+    def test_author_is_kept_verbatim_apart_from_separators(self):
+        # 国籍括号与著/译尾巴都不清理，作者原样落名
+        self.assertEqual(manager.first_listed_author("[日]今泉忠明"), "[日]今泉忠明")
+        self.assertEqual(manager.first_listed_author("(英)艾比盖尔·塔克 [(英)艾比盖尔·塔克"), "(英)艾比盖尔·塔克 [(英)艾比盖尔·塔克")
+        self.assertEqual(manager.first_listed_author("  彼得 · 柏克 (Peter Burke) 著 ; 赖盈满 译  "), "彼得 · 柏克 (Peter Burke) 著")
+
     async def test_hard_truncated_name_matches_without_ellipsis(self):
         title = "中国大型真菌原色图鉴 Colored Illustration Of Macrofungi Mushrooms of China"
         self.client.downloaded = [self.entry(title, "黄年来 / Huang Nianlai")]
@@ -1052,8 +1058,20 @@ class LocalMatchTests(unittest.TestCase):
             lambda domain: _resolved(FakeClient(self.books)), db_path=self.root / "dl.sqlite3"
         )
 
-    def item(self, key, title, authors=()):
-        return {"key": key, "title": title, "authors": list(authors)}
+    def record(self, book_id="", book_url="", path=None, status="done"):
+        """造一条下载记录；不传 path 时给一个真实存在的文件。"""
+        target = path if path is not None else self.books / "book.epub"
+        if path is not None or not target.exists():
+            target.write_bytes(b"x")
+        return store.insert_download(
+            self.tool.db_path,
+            name="x",
+            link="https://z-library.sk/dl/x",
+            status=status,
+            book_id=book_id,
+            book_url=book_url,
+            path=str(target).replace("\\", "/"),
+        )
 
     def test_book_token_helper(self):
         self.assertEqual(manager.book_token("https://z-library.sk/book/OzE23DglqX/some-title.html"), "OzE23DglqX")
@@ -1061,34 +1079,53 @@ class LocalMatchTests(unittest.TestCase):
         self.assertEqual(manager.book_token("https://z-library.sk/users/downloads"), "")
         self.assertEqual(manager.book_token(None), "")
 
-    def test_file_following_the_rule_counts(self):
-        (self.books / "植物知道地球的奥秘 (戴维·比尔林).epub").write_bytes(b"x")
-        matched = self.tool.local_matches(
-            [self.item("K1", "植物知道地球的奥秘", ["戴维·比尔林", "另一人"])], root=self.books
-        )
-        self.assertEqual(matched, ["K1"])
+    def test_matching_book_id_counts(self):
+        self.record(book_id="4968829", path=self.books / "活着 (余华).epub")
+        self.assertEqual(self.tool.local_matches([{"key": "K1", "id": "4968829"}]), ["K1"])
 
-    def test_subdirectories_count_too(self):
-        nested = self.books / "书单A"
-        nested.mkdir()
-        (nested / "Birding (Unknown).pdf").write_bytes(b"x")
-        self.assertEqual(self.tool.local_matches([self.item("K2", "Birding", ["Mosco, Rosemary"])], root=self.books), [])
-        self.assertEqual(self.tool.local_matches([self.item("K3", "Birding", [])], root=self.books), ["K3"])
+    def test_number_and_string_ids_match_the_same(self):
+        self.record(book_id="4968829", path=self.books / "活着 (余华).epub")
+        self.assertEqual(self.tool.local_matches([{"key": "K1", "id": 4968829}]), ["K1"])
 
-    def test_name_not_following_the_rule_does_not_count(self):
-        (self.books / "植物知道地球的奥秘.epub").write_bytes(b"x")
-        self.assertEqual(
-            self.tool.local_matches([self.item("K1", "植物知道地球的奥秘", ["戴维·比尔林"])], root=self.books), []
-        )
+    def test_token_is_the_fallback_when_the_record_has_no_id(self):
+        self.record(book_url="https://z-library.sk/book/TOK9/x.html", path=self.books / "书.epub")
+        self.assertEqual(self.tool.local_matches([{"key": "K2", "ref": "https://z-library.sk/book/TOK9/x.html"}]), ["K2"])
 
-    def test_absent_file_does_not_count(self):
-        self.assertEqual(self.tool.local_matches([self.item("K1", "没有这本书", ["某人"])], root=self.books), [])
+    def test_removed_record_stops_counting(self):
+        record_id = self.record(book_id="4968829", path=self.books / "活着 (余华).epub")
+        self.assertEqual(self.tool.local_matches([{"key": "K1", "id": "4968829"}]), ["K1"])
 
-    def test_missing_key_or_title_is_ignored(self):
-        self.assertEqual(self.tool.local_matches([{"key": "", "title": "x"}, {"key": "K1"}], root=self.books), [])
+        with closing(sqlite3.connect(self.tool.db_path)) as conn:
+            conn.execute("DELETE FROM downloads WHERE id = ?", (record_id,))
+            conn.commit()
 
-    def test_missing_directory_yields_nothing(self):
-        self.assertEqual(manager.DownloadManager.local_stems(self.root / "absent"), set())
+        self.assertEqual(self.tool.local_matches([{"key": "K1", "id": "4968829"}]), [])
+
+    def test_missing_file_stops_counting(self):
+        path = self.books / "活着 (余华).epub"
+        self.record(book_id="4968829", path=path)
+        path.unlink()
+        self.assertEqual(self.tool.local_matches([{"key": "K1", "id": "4968829"}]), [])
+
+    def test_unfinished_records_do_not_count(self):
+        self.record(book_id="111", path=self.books / "a.epub", status="failed")
+        self.record(book_id="222", path=self.books / "b.epub", status="downloading")
+        self.assertEqual(self.tool.local_matches([{"key": "K1", "id": "111"}, {"key": "K2", "id": "222"}]), [])
+
+    def test_reused_records_count(self):
+        self.record(book_id="333", path=self.books / "c.epub", status="reused")
+        self.assertEqual(self.tool.local_matches([{"key": "K1", "id": "333"}]), ["K1"])
+
+    def test_different_id_is_not_a_match(self):
+        self.record(book_id="4968829", path=self.books / "活着 (余华).epub")
+        self.assertEqual(self.tool.local_matches([{"key": "K1", "id": "7", "ref": "/book/other/x.html"}]), [])
+
+    def test_missing_key_or_no_marker_is_ignored(self):
+        self.record(book_id="4968829", path=self.books / "活着 (余华).epub")
+        self.assertEqual(self.tool.local_matches([{"key": "", "id": "4968829"}, {"key": "K1"}]), [])
+
+    def test_no_records_at_all_matches_nothing(self):
+        self.assertEqual(self.tool.local_matches([{"key": "K1", "id": "1", "ref": "/book/x/y.html"}]), [])
 
 
 class StoreSchemaTests(unittest.TestCase):

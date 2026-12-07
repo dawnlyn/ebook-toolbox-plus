@@ -49,13 +49,15 @@ PREFIX_MIN_KEY = 12
 
 
 def first_listed_author(raw) -> str:
-    """站点 ``author`` 字段里排在最前的一位作者。
+    """站点 ``author`` 字段里排在最前的一位作者，其余内容一律原样保留。
 
     该字段用多种分隔符混排多位作者与译者，例如 ``黄年来 / Huang Nianlai``、
-    ``珍妮佛·杜德娜 & 塞缪尔·斯滕伯格``、``李可,王雅婷(译者)``。
+    ``珍妮佛·杜德娜 & 塞缪尔·斯滕伯格``、``李可,王雅婷(译者)``，所以只按分隔符切出第一位。
+    国籍括号（``[日]``、``(英)``）和 ``著``/``译`` 尾巴都不清理——作者原样落名，
+    Windows 禁用字符由 ``strip_forbidden`` 逐个删除而不是替换。
     """
     for chunk in AUTHOR_SPLIT.split(str(raw or "")):
-        name = chunk.strip().strip("[]【】 ").rstrip("著译 ")
+        name = chunk.strip()
         if name:
             return name
     return ""
@@ -623,37 +625,40 @@ class DownloadManager:
         remaining = int(cached.get("daily_remaining") or 0) - 1
         self._quota = (stamp, {**cached, "daily_remaining": max(0, remaining)})
 
-    def local_matches(self, items, root=None) -> list[str]:
-        """Keys of the books whose file follows the ``标题 (作者)`` rule and is on disk.
+    def local_matches(self, items) -> list[str]:
+        """按站点书号判定本机是否已有这本书：下载记录里 id 对得上，且那个文件还在盘上。
 
-        Files that do not follow the naming rule do not count as downloaded, so books
-        fetched by another program stay unmarked here.
+        记录删掉就等于没下载过，可以重新下载；别的程序下的书没有我们的记录，同样不算已下载。
+        早期入队的记录没有数字书号，这类退回比 ``/book/`` 地址里的 token。
         """
-        wanted = {}
+        ids, tokens = self._local_markers()
+        if not ids and not tokens:
+            return []
+        found = []
         for item in items or []:
             key = str((item or {}).get("key") or "").strip()
-            title = str((item or {}).get("title") or "").strip()
-            if not key or not title:
+            if not key:
                 continue
-            stem = book_filename(title, (item or {}).get("authors"))
-            if stem:
-                wanted.setdefault(stem, []).append(key)
-        if not wanted:
-            return []
-        stems = self.local_stems(root)
-        return [key for stem, keys in wanted.items() if stem in stems for key in keys]
+            book_id = str((item or {}).get("id") or "").strip()
+            token = book_token((item or {}).get("ref") or (item or {}).get("url") or "")
+            if (book_id and book_id in ids) or (token and token in tokens):
+                found.append(key)
+        return found
 
-    @staticmethod
-    def local_stems(root=None) -> set[str]:
-        """File names (without extension) present under ``root``, defaulting to the download directory."""
-        if root is None:
-            from zlibrary_async import ZlibClient
-
-            root = ZlibClient.resolve_download_dir(None)
-        directory = Path(root)
-        if not directory.is_dir():
-            return set()
-        return {path.stem for path in directory.rglob("*") if path.is_file()}
+    def _local_markers(self) -> tuple[set[str], set[str]]:
+        """已到手（done/reused）且文件仍在盘上的记录，按数字书号与 token 各建一套索引。"""
+        ids, tokens = set(), set()
+        for row in store.fetch_downloads(self.db_path, statuses=store.COMPLETED_STATUSES):
+            path_text = row.get("path") or ""
+            if not path_text or not Path(path_text).is_file():
+                continue
+            book_id = str(row.get("book_id") or "").strip()
+            if book_id:
+                ids.add(book_id)
+            token = book_token(row.get("book_url") or "")
+            if token:
+                tokens.add(token)
+        return ids, tokens
 
     async def snapshot(self) -> dict:
         records = store.fetch_downloads(self.db_path)
