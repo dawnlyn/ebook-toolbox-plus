@@ -36,6 +36,8 @@ def book_token(raw) -> str:
 
 AUTHOR_TAIL = re.compile(r"\s*\([^()]*\)$")
 AUTHOR_SPLIT = re.compile(r"[,;，；/&|]+")
+# 改名撞名时由我们自己追加的去重尾缀，比对站点标题前要剥掉，否则下一轮会认成查不到这本书
+DEDUP_TAIL = re.compile(r"\s*_\d+$")
 PREFIX_MIN_KEY = 12
 
 
@@ -259,8 +261,9 @@ class DownloadManager:
         ``book_url``，这条记录以后直接走精准查询。
 
         记录按完整路径分组，一个文件只改一次，指向它的每条记录都同步新路径——同一文件列出两次
-        就是两次操作。作者确定的行标 ``ok``；占位行保持未标，之后还能重新判定。下载历史整轮没
-        拉到时不做任何占位改名，留到下次。元信息请求共用下载闸门。
+        就是两次操作，但只递增一次序号。目标名已被别的文件占着时不再判失败，而是在扩展名前追加
+        ``_1``、``_2`` 直到空位，每个书名各自从 1 数起。作者确定的行标 ``ok``；占位行保持未标，
+        之后还能重新判定。下载历史整轮没拉到时不做任何占位改名，留到下次。元信息请求共用下载闸门。
         """
         rows = [
             row
@@ -307,17 +310,24 @@ class DownloadManager:
     def _candidates_for(index, name, stem) -> list:
         """下载历史里标题对得上的条目，按 ``href``/``id`` 去重。
 
-        记录名可能被旧规则截断过（连省略号都没有），所以精确键找不到时，够长的键改用前缀找。
+        记录名可能被旧规则截断过（连省略号都没有），所以精确键找不到时，够长的键改用前缀找；
+        作者括号尾缀和我们自己加的去重序号都先剥掉再比。
         """
         if not index:
             return []
         probes = []
         for value in (name, stem):
             raw = str(value or "").strip()
-            probes.append(raw)
-            stripped = AUTHOR_TAIL.sub("", raw).strip()
-            if stripped and stripped != raw:
-                probes.append(stripped)
+            variants = [raw]
+            unduped = DEDUP_TAIL.sub("", raw).strip()
+            if unduped and unduped != raw:
+                variants.append(unduped)
+            for variant in variants:
+                if not variant or variant not in probes:
+                    probes.append(variant)
+                stripped = AUTHOR_TAIL.sub("", variant).strip()
+                if stripped and stripped != variant and stripped not in probes:
+                    probes.append(stripped)
 
         found, seen = [], set()
         for raw in probes:
@@ -419,29 +429,44 @@ class DownloadManager:
             )
 
         # 同名多本分不出，或历史里根本没有这本书：按 Unknown 落名，行仍留未标以便以后重判。
-        # 磁盘名字本身已带括号尾缀的不去剥它（那可能是书名的一部分），只给干净书名补占位。
-        wanted = book_filename(source.stem, [])
+        # 磁盘名字本身已带括号尾缀的不去剥它（那可能是书名的一部分），只剥我们自己加的去重序号。
+        wanted = book_filename(DEDUP_TAIL.sub("", source.stem).strip(), [])
         return self._apply_name(rows, source, wanted, "", "站点下载历史里对不上唯一一本，按 Unknown 占位")
 
     def _apply_name(self, rows, source: Path, wanted: str, state: str, error: str, book_url: str = "") -> str:
-        """按结论改名并写回每条记录；名字已经对上的不碰文件。"""
+        """按结论改名并写回每条记录；目标名已被占用时在扩展名前追加 ``_1``、``_2`` 递增。"""
         placeholder = wanted.endswith("(%s)" % UNKNOWN_AUTHOR)
         if source.stem == wanted:
             self._mark_rows(rows, state, error, name=wanted, path=posix_path(source), book_url=book_url)
             return "unknown" if placeholder else "already"
 
-        target = source.with_name(wanted + source.suffix)
-        if target.exists():
-            self._mark_rows(rows, "failed", f"目标文件名已存在：{target.name}")
-            return "failed"
+        target = self._free_name(source, wanted)
+        if target == source:
+            # 上一轮已经加过序号（不带序号的名字被别的文件占着），本轮无需再动
+            self._mark_rows(rows, state, error, name=source.stem, path=posix_path(source), book_url=book_url)
+            return "unknown" if placeholder else "already"
         try:
             source.replace(target)
         except OSError as exc:
             self._mark_rows(rows, "failed", f"重命名失败：{exc}")
             return "failed"
 
-        self._mark_rows(rows, state, error, name=wanted, path=posix_path(target), book_url=book_url)
+        self._mark_rows(rows, state, error, name=target.stem, path=posix_path(target), book_url=book_url)
         return "unknown" if placeholder else "renamed"
+
+    @staticmethod
+    def _free_name(source: Path, wanted: str) -> Path:
+        """`wanted` 没被占用就用它，占着则依次试 ``wanted_1``、``wanted_2``……直到空位。
+
+        计数只跟着书名走：``a.pdf`` 撞名得 ``a_1.pdf``，``b.epub`` 撞名得 ``b_1.epub``，
+        不会因为 ``a`` 已经编到 1 就跳去 2。
+        """
+        target = source.with_name(wanted + source.suffix)
+        index = 0
+        while target.exists() and target != source:
+            index += 1
+            target = source.with_name("%s_%d%s" % (wanted, index, source.suffix))
+        return target
 
     async def _metadata_name(self, row: dict, source: Path) -> str:
         """Authoritative ``标题 (作者)`` from the site, only when the record has a book link."""

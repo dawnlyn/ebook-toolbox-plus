@@ -6,6 +6,7 @@ import time
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 import zlibrary_download_manager as manager
 import zlibrary_download_store as store
@@ -890,18 +891,86 @@ class FixNamesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["name_fixed"], "")
         self.assertEqual(row["error"], "")
 
-    async def test_rename_refuses_to_overwrite_an_existing_file(self):
+    async def test_occupied_target_gets_a_sequence_suffix(self):
         self.client.downloaded = [self.entry("活着", "余华")]
         _record_id, path = self.seed("活着.epub")
-        (self.books / "活着 (余华).epub").write_bytes(b"someone else")
+        other = self.books / "活着 (余华).epub"
+        other.write_bytes(b"someone else")
 
         summary = await self.tool.fix_names()
         row = store.fetch_downloads(self.tool.db_path)[0]
 
+        self.assertEqual(summary["renamed"], 1)
+        self.assertEqual(summary["failed"], 0)
+        self.assertFalse(path.exists())
+        self.assertEqual((self.books / "活着 (余华)_1.epub").read_bytes(), b"body")
+        self.assertEqual(other.read_bytes(), b"someone else")
+        self.assertEqual(row["name"], "活着 (余华)_1")
+        self.assertEqual(row["path"], str(self.books / "活着 (余华)_1.epub").replace("\\", "/"))
+
+    async def test_each_title_starts_its_own_sequence(self):
+        # a.pdf 撞名得 a_1.pdf，b.epub 撞名得 b_1.epub；不会因为 a 已经编到 1 就跳去 2
+        self.client.downloaded = [self.entry("a", "作者甲"), self.entry("b", "作者乙")]
+        self.seed("a.pdf")
+        self.seed("b.epub")
+        (self.books / "a (作者甲).pdf").write_bytes(b"x")
+        (self.books / "b (作者乙).epub").write_bytes(b"x")
+
+        summary = await self.tool.fix_names()
+
+        self.assertEqual(summary["renamed"], 2)
+        self.assertEqual((self.books / "a (作者甲)_1.pdf").read_bytes(), b"body")
+        self.assertEqual((self.books / "b (作者乙)_1.epub").read_bytes(), b"body")
+
+    async def test_sequence_suffix_is_not_bumped_again_on_the_next_run(self):
+        self.client.downloaded = [self.entry("活着", "余华")]
+        _record_id, path = self.seed("活着.epub")
+        (self.books / "活着 (余华).epub").write_bytes(b"someone else")
+        await self.tool.fix_names()
+        renamed = self.books / "活着 (余华)_1.epub"
+        self.assertTrue(renamed.exists())
+
+        store.reset_name_marks(self.tool.db_path)
+        summary = await self.tool.fix_names()
+        row = store.fetch_downloads(self.tool.db_path)[0]
+
+        self.assertEqual(summary["already"], 1)
+        self.assertEqual(summary["renamed"], 0)
+        self.assertTrue(renamed.exists())
+        self.assertFalse((self.books / "活着 (余华)_2.epub").exists())
+        self.assertEqual(row["name"], "活着 (余华)_1")
+
+    async def test_duplicate_records_share_one_sequence_suffix(self):
+        self.client.downloaded = [self.entry("活着", "余华")]
+        first, path = self.seed("活着.epub")
+        second = store.insert_download(
+            self.tool.db_path,
+            name="活着",
+            link="https://z-library.sk/dl/x",
+            path=str(path).replace("\\", "/"),
+            status="reused",
+        )
+        (self.books / "活着 (余华).epub").write_bytes(b"someone else")
+
+        summary = await self.tool.fix_names()
+        rows = {row["id"]: row for row in store.fetch_downloads(self.tool.db_path)}
+
+        self.assertEqual(summary["renamed"], 2)
+        self.assertEqual(len(list(self.books.glob("活着 (余华)_*.epub"))), 1)
+        for record_id in (first, second):
+            self.assertEqual(Path(rows[record_id]["path"]).name, "活着 (余华)_1.epub")
+
+    async def test_rename_failure_on_an_unmovable_file_is_reported(self):
+        self.client.downloaded = [self.entry("活着", "余华")]
+        _record_id, path = self.seed("活着.epub")
+
+        with mock.patch.object(Path, "replace", side_effect=PermissionError("被其他程序占用")):
+            summary = await self.tool.fix_names()
+        row = store.fetch_downloads(self.tool.db_path)[0]
+
         self.assertEqual(summary["failed"], 1)
         self.assertTrue(path.exists())
-        self.assertEqual((self.books / "活着 (余华).epub").read_bytes(), b"someone else")
-        self.assertIn("已存在", row["error"])
+        self.assertIn("占用", row["error"])
 
     async def test_unfinished_rows_are_not_considered(self):
         self.client.downloaded = [self.entry("活着", "余华")]
