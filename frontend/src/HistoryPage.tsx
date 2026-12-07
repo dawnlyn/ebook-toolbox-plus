@@ -30,6 +30,8 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [exhausted, setExhausted] = useState(false);
+  const [rangeFrom, setRangeFrom] = useState('');
+  const [rangeTo, setRangeTo] = useState('');
   const [loadedDomain, setLoadedDomain] = useState<string | null>(null);
   const { selected, toggle, applyTo, invert } = useSelection();
   const local = useLocalDownloads();
@@ -163,6 +165,27 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
     setStatus(`已取消 ${localSelected.length} 项已本地下载书籍的勾选。`);
   };
 
+  // 按屏幕上的序号（第 1 条起）选中一个闭区间，含两端；区间外的勾选同时清掉。
+  // 值非法（空、非数字、起点<1、起点>终点）或整个区间还没加载出来时，一律不动现有勾选。
+  const pickRange = (fromText: string, toText: string) => {
+    const from = fromText.trim();
+    const to = toText.trim();
+    if (!/^\d+$/.test(from) || !/^\d+$/.test(to)) return;
+    const start = Number(from);
+    const end = Number(to);
+    if (start < 1 || end < start) return;
+
+    const picked = entries.slice(start - 1, end).map((entry) => entry.key).filter(Boolean);
+    if (!picked.length) return;
+    const inside = new Set(picked);
+    applyTo(
+      entries.filter((entry) => entry.key && !inside.has(entry.key)).map((entry) => entry.key),
+      false
+    );
+    applyTo(picked, true);
+    setStatus(`已勾选第 ${start}–${end} 条（命中 ${picked.length} 条，本批已加载 ${rows.length} 条）。`);
+  };
+
   const stale = loadedDomain !== null && loadedDomain !== domain;
 
   return (
@@ -214,8 +237,35 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
         busy={busy}
         onResult={(message) => setStatus(message)}
         note={
-          <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+          <span className="loaded-note">
             已加载 {rows.length} 条{exhausted ? '，已到末尾' : ''}
+            <span className="range-pick">
+              按序号选中
+              <input
+                className="range-input"
+                type="text"
+                inputMode="numeric"
+                placeholder="起点"
+                value={rangeFrom}
+                onChange={(event) => {
+                  setRangeFrom(event.target.value);
+                  pickRange(event.target.value, rangeTo);
+                }}
+              />
+              <span className="dash">–</span>
+              <input
+                className="range-input"
+                type="text"
+                inputMode="numeric"
+                placeholder="终点"
+                value={rangeTo}
+                onChange={(event) => {
+                  setRangeTo(event.target.value);
+                  pickRange(rangeFrom, event.target.value);
+                }}
+              />
+              条
+            </span>
           </span>
         }
       />
