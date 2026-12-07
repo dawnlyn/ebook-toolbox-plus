@@ -15,6 +15,8 @@ import type { DownloadList, DownloadRecord } from './api';
 
 const POLL_MS = 1000;
 const LIVE_STATUSES = new Set(['queued', 'downloading']);
+// 下载入队时就按「标题 (作者)」命名了，修复按钮先收起来；需要时把这个开关打开即可
+const SHOW_FIX_NAMES = false;
 
 interface Props {
   logged: boolean;
@@ -179,9 +181,11 @@ export default function DownloadsPage({ logged, active }: Props) {
           <button type="button" onClick={() => void retry()} disabled={busy || failed === 0}>
             {failed ? `重新下载失败项（${failed}）` : '重新下载失败项'}
           </button>
-          <button type="button" onClick={() => void fixNames()} disabled={busy}>
-            修复文件名
-          </button>
+          {SHOW_FIX_NAMES ? (
+            <button type="button" onClick={() => void fixNames()} disabled={busy}>
+              修复文件名
+            </button>
+          ) : null}
           <button type="button" onClick={() => void clear()} disabled={busy || records.length === 0}>
             清除下载记录
           </button>

@@ -119,7 +119,7 @@ export default function BooklistDetailPage({ listUrl, domain, logged, onOpenBook
     // 推迟到微任务，避免在 effect 同步阶段改状态造成级联渲染
     queueMicrotask(() => {
       if (alive) {
-        void local.mark(tiles.map(({ entry }) => ({ key: entry.key, title: entry.name, authors: entry.authors })));
+        void local.mark(tiles.map(({ entry }) => ({ key: entry.key, id: entry.id, ref: entry.ref })));
       }
     });
     return () => {

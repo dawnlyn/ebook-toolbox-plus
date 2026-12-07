@@ -52,12 +52,11 @@ export default function BookDetailPage({ token, domain, logged, onAuthor }: Prop
   const local = useLocalDownloads();
 
   useEffect(() => {
-    const title = book ? String(book.name ?? book.title ?? '') : '';
-    if (!token || !title) return undefined;
+    if (!token) return undefined;
     let alive = true;
     // 推迟到微任务，避免在 effect 同步阶段改状态造成级联渲染
     queueMicrotask(() => {
-      if (alive) void local.mark([{ key: token, title, authors: authorNames(book as Book) }]);
+      if (alive) void local.mark([{ key: token, id: book?.id ?? '', ref: String(book?.url ?? `/book/${token}`) }]);
     });
     return () => {
       alive = false;

@@ -178,11 +178,13 @@ export async function fixDownloadNames(): Promise<ZlibEnvelope> {
 
 export interface LocalCheckItem {
   key: string;
-  title: string;
-  authors: string[];
+  /** 站点数字书号，对上了就算本机已有 */
+  id?: string | number;
+  /** /book/<token> 地址，记录里没有数字书号时比它 */
+  ref?: string;
 }
 
-/** 后端按「标题 (作者)」规则在本机下载目录里查文件，返回命中项的 key。 */
+/** 后端按下载记录里的书号判定本机是否已有这本书，返回命中项的 key。 */
 export async function checkLocalDownloads(items: LocalCheckItem[]): Promise<string[]> {
   if (!items.length) return [];
   const payload = await zlibRequest('/api/zlib/local-downloads', {}, { method: 'POST', body: JSON.stringify({ items }) });
