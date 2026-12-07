@@ -1128,6 +1128,118 @@ class LocalMatchTests(unittest.TestCase):
         self.assertEqual(self.tool.local_matches([{"key": "K1", "id": "1", "ref": "/book/x/y.html"}]), [])
 
 
+class EnqueueAuthorFillTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp.cleanup)
+        self.root = Path(self._temp.name)
+        self.books = self.root / "books"
+        self.books.mkdir()
+        self.client = FakeClient(
+            self.books,
+            downloaded=[
+                {"id": 16231524, "title": "活着", "author": "余华", "href": "/book/3RkpeyWmjX/活着.html"},
+                {"id": 28410184, "title": "猫语大辞典", "author": "[日]今泉忠明", "href": "/book/9vq6Y871OA/猫语大辞典.html"},
+            ],
+        )
+        self.tool = build_manager(self.root, self.client, limit=2)
+
+    def rows(self):
+        return {row["link"]: row for row in store.fetch_downloads(self.tool.db_path)}
+
+    async def test_missing_author_is_filled_from_the_site_list(self):
+        await self.tool.enqueue([
+            {"link": "https://z-library.sk/dl/a", "filename_hint": "活着", "authors": [], "book_id": "16231524"}
+        ])
+        await self.tool.wait_all()
+        row = self.rows()["https://z-library.sk/dl/a"]
+
+        self.assertEqual(row["name"], "活着 (余华)")
+        self.assertEqual(json.loads(row["authors"]), ["余华"])
+        self.assertEqual(row["title"], "活着")
+        # 命中的那条书目顺手把链接也补上，以后按 id 精准查
+        self.assertEqual(row["book_url"], "/book/3RkpeyWmjX/活着.html")
+        self.assertEqual(self.client.downloaded_calls, 1)
+
+    async def test_token_alone_is_enough_to_find_the_book(self):
+        await self.tool.enqueue([
+            {"link": "https://z-library.sk/dl/b", "filename_hint": "猫语大辞典", "authors": [],
+             "book_ref": "https://z-library.sk/book/9vq6Y871OA/猫语大辞典.html"}
+        ])
+        await self.tool.wait_all()
+        row = self.rows()["https://z-library.sk/dl/b"]
+
+        self.assertEqual(row["name"], "猫语大辞典 ([日]今泉忠明)")
+        self.assertEqual(row["book_id"], "28410184")
+        self.assertEqual(json.loads(row["authors"]), ["[日]今泉忠明"])
+
+    async def test_whole_batch_shares_one_walk(self):
+        await self.tool.enqueue([
+            {"link": "https://z-library.sk/dl/%d" % n, "filename_hint": "活着", "authors": [], "book_id": "16231524"}
+            for n in range(5)
+        ])
+        await self.tool.wait_all()
+
+        self.assertEqual(self.client.downloaded_calls, 1)
+        self.assertTrue(all(row["name"] == "活着 (余华)" for row in self.rows().values()))
+
+    async def test_second_enqueue_within_the_window_reuses_the_cache(self):
+        item = {"link": "https://z-library.sk/dl/a", "filename_hint": "活着", "authors": [], "book_id": "16231524"}
+        await self.tool.enqueue([item])
+        await self.tool.wait_all()
+        await self.tool.enqueue([dict(item, link="https://z-library.sk/dl/c")])
+        await self.tool.wait_all()
+
+        self.assertEqual(self.client.downloaded_calls, 1)
+
+    async def test_items_that_already_carry_authors_need_no_request(self):
+        await self.tool.enqueue([
+            {"link": "https://z-library.sk/dl/a", "filename_hint": "植物知道地球的奥秘",
+             "authors": ["戴维·比尔林"], "book_id": "1"}
+        ])
+        await self.tool.wait_all()
+
+        self.assertEqual(self.client.downloaded_calls, 0)
+        self.assertEqual(self.rows()["https://z-library.sk/dl/a"]["name"], "植物知道地球的奥秘 (戴维·比尔林)")
+
+    async def test_items_without_any_id_are_left_alone(self):
+        await self.tool.enqueue([{"link": "https://z-library.sk/dl/a", "filename_hint": "某本书", "authors": []}])
+        await self.tool.wait_all()
+
+        self.assertEqual(self.client.downloaded_calls, 0)
+        self.assertEqual(self.rows()["https://z-library.sk/dl/a"]["name"], "某本书 (Unknown)")
+
+    async def test_book_absent_from_the_site_list_keeps_the_placeholder(self):
+        await self.tool.enqueue([
+            {"link": "https://z-library.sk/dl/a", "filename_hint": "没下过的书", "authors": [], "book_id": "999"}
+        ])
+        await self.tool.wait_all()
+
+        self.assertEqual(self.rows()["https://z-library.sk/dl/a"]["name"], "没下过的书 (Unknown)")
+
+    async def test_failed_walk_does_not_block_enqueue_or_retry_every_time(self):
+        attempts = []
+
+        async def explode(*args, **kwargs):
+            attempts.append(1)
+            raise RuntimeError("接口 513")
+
+        self.client.downloaded_books = explode
+        item = {"link": "https://z-library.sk/dl/a", "filename_hint": "活着", "authors": [], "book_id": "16231524"}
+
+        ids = await self.tool.enqueue([item])
+        await self.tool.wait_all()
+        await self.tool.enqueue([dict(item, link="https://z-library.sk/dl/b")])
+        await self.tool.wait_all()
+
+        self.assertEqual(len(ids), 1)
+        rows = self.rows()
+        self.assertEqual(rows["https://z-library.sk/dl/a"]["name"], "活着 (Unknown)")
+        self.assertEqual(rows["https://z-library.sk/dl/b"]["name"], "活着 (Unknown)")
+        # 失败只按更短的冷却窗口重试，不是每次入队都打一遍
+        self.assertEqual(len(attempts), 1)
+
+
 class StoreSchemaTests(unittest.TestCase):
     LEGACY_TABLE = """
         CREATE TABLE downloads (

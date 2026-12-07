@@ -31,6 +31,10 @@ ALLOWED_DL_PREFIX = "/dl/"
 MAX_ERROR_LENGTH = 300
 QUOTA_CACHE_SECONDS = 60.0
 RATE_WINDOW_SECONDS = 0.5
+# 入队补作者用的站点书目缓存：整批只走一次分页拉取，成功缓存 15 分钟，
+# 拉取失败只冷却 2 分钟就允许再试，避免一次网络抖动把功能锁死半小时
+AUTHOR_CACHE_SECONDS = 900.0
+AUTHOR_RETRY_SECONDS = 120.0
 
 
 def book_token(raw) -> str:
@@ -135,6 +139,8 @@ class DownloadManager:
         self._live: dict[int, dict] = {}
         self._tasks: dict[int, asyncio.Task] = {}
         self._quota = (0.0, None)
+        self._author_cache = (0.0, "", None, False)
+        self._author_loading = False
         self.mark_interrupted()
 
     def mark_interrupted(self) -> int:
@@ -164,6 +170,9 @@ class DownloadManager:
         if not items:
             raise ZlibConfigError("items 不能为空")
 
+        # 下载历史这类条目不带作者，入队前按书号一次性补齐（整批共用一份站点书目）
+        index = await self.downloaded_by_id(domain) if any(self._needs_author(e) for e in items) else {}
+
         created = []
         for entry in items:
             if isinstance(entry, dict):
@@ -175,6 +184,14 @@ class DownloadManager:
                 book_id = str(entry.get("book_id") or "").strip()
                 # 标题原样留存，不参与 64 字截断，命名之外的场合还能用
                 title = str(entry.get("title") or "").strip() or hint
+
+                if not authors:
+                    hit = index.get(book_id or book_token(book_url)) or {}
+                    authors = all_authors([hit.get("author")])
+                    title = title or str(hit.get("title") or "").strip()
+                    hint = hint or str(hit.get("title") or "").strip()
+                    book_id = book_id or str(hit.get("id") or "").strip()
+                    book_url = book_url or str(hit.get("href") or "").strip()
             else:
                 link = str(entry or "").strip()
                 hint, authors, book_url, book_id, title = "", [], "", "", ""
@@ -198,6 +215,57 @@ class DownloadManager:
             created.append(record_id)
             self._spawn(record_id, link, name, subdir, domain)
         return created
+
+    @staticmethod
+    def _needs_author(entry) -> bool:
+        """这条入队项是不是「没作者但有书号」——只有这种才需要查站点书目。"""
+        if not isinstance(entry, dict) or (entry.get("authors") or []):
+            return False
+        return bool(str(entry.get("book_id") or "").strip() or book_token(entry.get("book_ref") or ""))
+
+    async def downloaded_by_id(self, domain: str = "") -> dict:
+        """``{数字书号或 /book/ token: 站点书目条目}``，带 TTL 缓存与并发单飞。
+
+        请求数只取决于站点书目总量（每页 200 条、页间 0.4 秒走到底），与你一次入队多少条
+        无关；命中缓存就一个请求都不发。拉取失败留空表并按更短的冷却期返回，不逐条补请求，
+        也不让入队等在网络问题上。
+        """
+        now = asyncio.get_running_loop().time()
+        stamp, cached_domain, cached, ok = self._author_cache
+        window = AUTHOR_CACHE_SECONDS if ok else AUTHOR_RETRY_SECONDS
+        if cached is not None and cached_domain == domain and now - stamp < window:
+            return cached
+        if self._author_loading:
+            return cached or {}
+
+        self._author_loading = True
+        try:
+            index, ok = await self._load_downloaded_by_id(domain)
+        finally:
+            self._author_loading = False
+        self._author_cache = (now, domain, index, ok)
+        return index
+
+    async def _load_downloaded_by_id(self, domain: str) -> tuple[dict, bool]:
+        """走一遍站点已下载书目，同时按数字书号与 token 建键；拉不动返回空表并标记失败。"""
+        try:
+            client = await self._resolve_client(domain or None)
+            entries = await client.downloaded_books()
+        except Exception:
+            return {}, False
+
+        index = {}
+        for entry in entries or []:
+            payload = {
+                "id": str(entry.get("id") or "").strip(),
+                "author": str(entry.get("author") or "").strip(),
+                "title": str(entry.get("title") or "").strip(),
+                "href": str(entry.get("href") or "").strip(),
+            }
+            for key in (payload["id"], book_token(payload["href"])):
+                if key:
+                    index.setdefault(key, payload)
+        return index, True
 
     def _spawn(self, record_id: int, link: str, hint: str, subdir: str, domain) -> None:
         task = asyncio.create_task(self._run(record_id, link, hint, subdir, domain))
