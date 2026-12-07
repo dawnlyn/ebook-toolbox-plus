@@ -143,6 +143,10 @@ export interface QueueItem {
   filename_hint?: string;
   authors?: string[];
   book_ref?: string;
+  /** 站点的数字书号，入队时一并存进记录，后续取元数据不必再靠标题找书 */
+  book_id?: string | number;
+  /** 站点原样标题，不做文件名截断 */
+  title?: string;
 }
 
 export async function queueDownloads(items: QueueItem[], domain: string, subdir = ''): Promise<ZlibEnvelope> {

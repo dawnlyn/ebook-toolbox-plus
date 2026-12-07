@@ -131,6 +131,8 @@ export default function BookDetailPage({ token, domain, logged, onAuthor }: Prop
             filename_hint: String(book.name ?? ''),
             authors: authorNames(book),
             book_ref: String(book.url ?? ''),
+            book_id: book.id ?? '',
+            title: String(book.name ?? book.title ?? ''),
           },
         ],
         domain

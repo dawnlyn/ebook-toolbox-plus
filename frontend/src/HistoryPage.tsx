@@ -110,6 +110,7 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
         name: String(row.name ?? ''),
         authors: authorNames(row),
         ref: String(row.url ?? ''),
+        id: row.id ?? '',
       })),
     [visible]
   );
@@ -122,6 +123,8 @@ export default function HistoryPage({ domain, logged, onOpenBook }: Props) {
           filename_hint: String(row.name ?? ''),
           authors: authorNames(row),
           book_ref: String(row.url ?? ''),
+          book_id: row.id ?? '',
+          title: String(row.name ?? ''),
         },
       ],
       domain

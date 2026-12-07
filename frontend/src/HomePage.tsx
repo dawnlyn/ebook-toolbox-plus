@@ -61,6 +61,7 @@ export default function HomePage({ domain, logged, seed, onOpenBook, onAuthor }:
             name: String(book.name ?? book.title ?? ''),
             authors: authorNames(book),
             ref: String(book.url ?? ''),
+            id: book.id ?? '',
           },
         };
       }),

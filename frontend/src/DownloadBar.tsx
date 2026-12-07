@@ -9,6 +9,7 @@ export interface DownloadEntry {
   name: string;
   authors?: string[];
   ref?: string;
+  id?: string | number;
 }
 
 interface DownloadBarProps {
@@ -45,6 +46,8 @@ export default function DownloadBar({
         filename_hint: entry.name,
         authors: entry.authors ?? [],
         book_ref: entry.ref ?? '',
+        book_id: entry.id ?? '',
+        title: entry.name,
       }));
 
     if (!items.length) {

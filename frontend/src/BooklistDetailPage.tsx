@@ -38,6 +38,7 @@ export default function BooklistDetailPage({ listUrl, domain, logged, onOpenBook
             name: String(book.name ?? book.title ?? ''),
             authors: authorNames(book),
             ref: String(book.url ?? ''),
+            id: book.id ?? '',
           },
         };
       }),
