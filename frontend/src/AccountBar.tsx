@@ -72,6 +72,29 @@ export default function AccountBar({ domain, onDomainChange, onLoginState, logge
     }
   }, [domain]);
 
+  // 挂载时静默问一次登录态：上一次存下的身份 cookie 还有效，就不用再点登录。
+  // 只问这一次；问不通也不重试，等用户手动登录。
+  useEffect(() => {
+    if (logged) return undefined;
+    let alive = true;
+    queueMicrotask(() => {
+      void (async () => {
+        try {
+          const payload = await zlibRequest('/api/zlib/session', {});
+          if (!alive || !payload.ok || !payload.logged_in) return;
+          onLoginState(true, (payload.profile as Record<string, unknown>) ?? null);
+          void loadQuota();
+        } catch {
+          // 后端或代理还没起来就算了
+        }
+      })();
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [logged, loadQuota]);
+
   const patch = (key: keyof Settings, value: string) => {
     setSettings((prev) => ({ ...prev, [key]: value }));
   };
