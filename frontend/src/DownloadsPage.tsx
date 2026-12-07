@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   clearDownloads,
   fetchDownloads,
@@ -30,6 +30,8 @@ export default function DownloadsPage({ logged, active }: Props) {
   const [directory, setDirectory] = useState('');
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [intervalText, setIntervalText] = useState('10');
+  const [autoRetry, setAutoRetry] = useState(false);
 
   const load = useCallback(async () => {
     const payload: DownloadList = await fetchDownloads();
@@ -105,6 +107,35 @@ export default function DownloadsPage({ logged, active }: Props) {
     }
   };
 
+  // 定时重试：按输入秒数反复调用与「重新下载失败项」同一个 retry()，不限次数，点停止才停
+  const retryRef = useRef(retry);
+  useEffect(() => {
+    retryRef.current = retry;
+  });
+
+  useEffect(() => {
+    if (!autoRetry) return undefined;
+    const seconds = Number(intervalText);
+    const timer = setInterval(() => void retryRef.current(), seconds * 1000);
+    return () => clearInterval(timer);
+  }, [autoRetry, intervalText]);
+
+  const toggleAutoRetry = () => {
+    if (autoRetry) {
+      setAutoRetry(false);
+      setStatus('已停止定时重试。');
+      return;
+    }
+    const seconds = Number(intervalText.trim());
+    if (!/^\d+(\.\d+)?$/.test(intervalText.trim()) || seconds <= 0) {
+      setStatus('间隔秒数要填大于 0 的数字，定时重试没有开启。');
+      return;
+    }
+    setAutoRetry(true);
+    setStatus(`已开始定时重试：每 ${seconds} 秒重试一次失败项，点「停止定时重试」结束。`);
+    void retry();
+  };
+
   const stopAll = async () => {
     setBusy(true);
     try {
@@ -165,6 +196,21 @@ export default function DownloadsPage({ logged, active }: Props) {
     <section className="glass-panel" style={{ padding: '1.4rem' }}>
       <div className="dl-toolbar">
         <h2 style={{ fontSize: '1.1rem' }}>下载列表</h2>
+        <span className="auto-retry">
+          <input
+            className="range-input"
+            type="text"
+            inputMode="numeric"
+            value={intervalText}
+            disabled={autoRetry}
+            onChange={(event) => setIntervalText(event.target.value)}
+            title="重试间隔，单位秒"
+          />
+          <span>秒</span>
+          <button type="button" onClick={toggleAutoRetry} disabled={autoRetry ? false : busy}>
+            {autoRetry ? '停止定时重试' : '定时重试'}
+          </button>
+        </span>
         <div className="buttons">
           <span
             style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap', alignSelf: 'center' }}

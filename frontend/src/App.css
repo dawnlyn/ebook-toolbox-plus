@@ -838,6 +838,52 @@ button:disabled {
   margin-left: auto;
 }
 
+/* 标题右边的定时重试控件：间隔秒数 + 启停按钮 */
+.auto-retry {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.auto-retry button {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.78rem;
+}
+
+/* 下载历史工具条：已加载条数与「按序号选中」区间输入 */
+.loaded-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.range-pick {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.range-input {
+  width: 58px;
+  padding: 0.28rem 0.4rem;
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.6);
+  color: var(--text-primary);
+  font-size: 0.76rem;
+  font-family: inherit;
+}
+
+.range-input:focus {
+  outline: none;
+  border-color: var(--accent-color);
+}
+
 /* ---------- Detail ---------- */
 
 .detail-top {
