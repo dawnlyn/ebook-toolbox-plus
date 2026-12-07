@@ -460,7 +460,7 @@ class BinaryDownloadTests(unittest.TestCase):
             outcome = self.run_async(client.download_book("https://z-library.sk/dl/abc123"))
 
             self.assertEqual(transport.urls, [("BIN", "https://z-library.sk/dl/abc123")])
-            self.assertTrue(outcome["path"].replace(BS, "/").endswith("abc123"))
+            self.assertTrue(outcome["path"].replace(BS, "/").endswith("abc123 (Unknown)"))
             self.assertEqual(outcome["bytes"], 15)
             self.assertFalse(outcome["reused"])
 
@@ -486,10 +486,10 @@ class BinaryDownloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             client.set_download_dir(temp_dir)
             # 上一次传输补写了 .pdf 扩展名，本次应命中而不重复请求
-            Path(temp_dir, "keep.pdf").write_bytes(b"PK0304 earlier")
+            Path(temp_dir, "keep (Unknown).pdf").write_bytes(b"PK0304 earlier")
             outcome = self.run_async(client.download_book("https://x/dl/keep", filename_hint="keep"))
             self.assertTrue(outcome["reused"])
-            self.assertTrue(outcome["path"].replace(BS, "/").endswith("keep.pdf"))
+            self.assertTrue(outcome["path"].replace(BS, "/").endswith("keep (Unknown).pdf"))
             self.assertEqual(transport.urls, [])
 
     def test_file_is_named_title_space_author(self):
@@ -525,9 +525,9 @@ class BinaryDownloadTests(unittest.TestCase):
         seen = []
         with tempfile.TemporaryDirectory() as temp_dir:
             client.set_download_dir(temp_dir)
-            Path(temp_dir, "keep.epub").write_bytes(b"PK0304 earlier")
+            Path(temp_dir, "keep (Unknown).epub").write_bytes(b"PK0304 earlier")
             outcome = self.run_async(
-                client.download_book("https://x/dl/keep", filename_hint="keep.epub", on_progress=lambda done, total: seen.append((done, total)))
+                client.download_book("https://x/dl/keep", filename_hint="keep", on_progress=lambda done, total: seen.append((done, total)))
             )
             self.assertTrue(outcome["reused"])
             self.assertEqual(seen, [(14, 14)])

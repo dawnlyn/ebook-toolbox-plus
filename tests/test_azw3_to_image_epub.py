@@ -122,7 +122,7 @@ class ExthTests(unittest.TestCase):
         data = image_book(name="CR!2ZSKVT04BS5YXEHETGXA28EXZK76")
         info, _pages, _cover = tool.parse_mobi(data)
         self.assertEqual(info["title"], "")
-        self.assertEqual(info["stem"], "book")
+        self.assertEqual(info["stem"], "book (Unknown)")
 
     def test_missing_exth_falls_back_to_the_pdb_name(self):
         records = [rec0(IMAGE_FIRST, header_len=112)] + [b"stub-text"] * STUB_COUNT

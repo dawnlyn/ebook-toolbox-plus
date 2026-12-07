@@ -45,10 +45,10 @@ class FilenameTests(unittest.TestCase):
     def test_plain_author_strings_are_accepted(self):
         self.assertEqual(book_filename('活着', ['余华']), '活着 (余华)')
 
-    def test_missing_author_keeps_the_title_only(self):
-        self.assertEqual(book_filename('活着', []), '活着')
-        self.assertEqual(book_filename('活着', None), '活着')
-        self.assertEqual(book_filename('活着', [{'author': '   '}]), '活着')
+    def test_missing_author_uses_the_placeholder(self):
+        self.assertEqual(book_filename('活着', []), '活着 (Unknown)')
+        self.assertEqual(book_filename('活着', None), '活着 (Unknown)')
+        self.assertEqual(book_filename('活着', [{'author': '   '}]), '活着 (Unknown)')
 
     def test_forbidden_characters_are_removed_from_both_parts(self):
         self.assertEqual(book_filename('a/b:c', ['d|e?f']), 'abc (def)')
@@ -65,7 +65,11 @@ class FilenameTests(unittest.TestCase):
 
     def test_empty_title_falls_back_to_a_usable_stem(self):
         self.assertEqual(book_filename('', ['余华']), 'book (余华)')
-        self.assertEqual(book_filename('', []), 'book')
+        self.assertEqual(book_filename('', []), 'book (Unknown)')
+
+    def test_title_already_ending_in_parentheses_is_not_appended_twice(self):
+        self.assertEqual(book_filename('Death on the Nile (Agatha Christie)', []), 'Death on the Nile (Agatha Christie)')
+        self.assertEqual(book_filename('活着 (余华)', ['余华']), '活着 (余华)')
 
 
 if __name__ == '__main__':

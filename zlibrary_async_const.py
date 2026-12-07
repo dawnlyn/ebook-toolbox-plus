@@ -58,6 +58,8 @@ MAX_COUNT = 50
 WINDOWS_FORBIDDEN = '<>:"/\\|?*'
 MAX_TITLE_CHARS = 64
 FALLBACK_STEM = "book"
+# 站点没有作者信息时的占位符，保证每个文件都符合 `标题 (作者)` 规则。
+UNKNOWN_AUTHOR = "Unknown"
 
 
 def strip_forbidden(text) -> str:
@@ -85,10 +87,15 @@ def first_author(authors) -> str:
 
 
 def book_filename(title, authors=None) -> str:
-    """Build `标题 (作者)` without an extension."""
+    """拼出不带扩展名的 `标题 (作者)`。
+
+    站点没给出作者时用 ``Unknown`` 占位；名字本身已带括号尾缀的原样返回，
+    这样对同一个书名反复调用不会叠出第二段括号。
+    """
     stem = shorten_title(title) or FALLBACK_STEM
-    author = first_author(authors)
-    return f"{stem} ({author})" if author else stem
+    if stem.endswith(")"):
+        return stem
+    return "%s (%s)" % (stem, first_author(authors) or UNKNOWN_AUTHOR)
 
 
 class ZlibError(Exception):

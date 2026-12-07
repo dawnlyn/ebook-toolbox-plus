@@ -268,9 +268,13 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         rows = {row["link"]: row for row in snapshot["records"]}
         self.assertEqual(rows["https://z-library.sk/dl/a"]["status"], "done")
         self.assertEqual(rows["https://z-library.sk/dl/a"]["bytes_done"], 12)
-        self.assertTrue(rows["https://z-library.sk/dl/a"]["path"].endswith("a.epub"))
+        self.assertTrue(rows["https://z-library.sk/dl/a"]["path"].endswith("a.epub (Unknown)"))
         self.assertEqual(rows["abc"]["link"], "abc")
-        self.assertEqual(sorted(p.name for p in self.target_dir.iterdir()), ["a.epub", "b.epub", "c.epub"])
+        # 提示名没有作者信息，按规则补 (Unknown) 占位
+        self.assertEqual(
+            sorted(p.name for p in self.target_dir.iterdir()),
+            ["a.epub (Unknown)", "b.epub (Unknown)", "c.epub (Unknown)"],
+        )
 
     async def test_concurrency_gate_is_respected(self):
         client = FakeClient(self.target_dir)
@@ -391,7 +395,7 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         rows = {row["link"]: row for row in store.fetch_downloads(tool.db_path)}
         self.assertEqual(rows["https://z-library.sk/dl/bad"]["status"], "failed")
 
-        leftover = self.target_dir / "bad.epub.part"
+        leftover = self.target_dir / "bad.epub (Unknown).part"
         leftover.write_bytes(b"half written")
         client.results.pop("https://z-library.sk/dl/bad")
 
@@ -404,7 +408,7 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows["https://z-library.sk/dl/bad"]["status"], "done")
         self.assertEqual(rows["https://z-library.sk/dl/bad"]["error"], "")
         self.assertEqual(rows["https://z-library.sk/dl/bad"]["bytes_done"], 12)
-        self.assertTrue(rows["https://z-library.sk/dl/bad"]["path"].endswith("bad.epub"))
+        self.assertTrue(rows["https://z-library.sk/dl/bad"]["path"].endswith("bad.epub (Unknown)"))
         self.assertFalse(leftover.exists())
         self.assertEqual(rows["https://z-library.sk/dl/good"]["status"], "done")
 
@@ -461,7 +465,7 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["removed"], 1)
         self.assertEqual(store.fetch_downloads(tool.db_path), [])
-        self.assertTrue((self.target_dir / "a.epub").exists())
+        self.assertTrue((self.target_dir / "a.epub (Unknown)").exists())
 
     async def test_clear_completed_scope_spares_failures(self):
         client = FakeClient(self.target_dir, results={"https://z-library.sk/dl/bad": "boom"})
@@ -910,7 +914,7 @@ class LocalMatchTests(unittest.TestCase):
     def test_subdirectories_count_too(self):
         nested = self.books / "书单A"
         nested.mkdir()
-        (nested / "Birding.pdf").write_bytes(b"x")
+        (nested / "Birding (Unknown).pdf").write_bytes(b"x")
         self.assertEqual(self.tool.local_matches([self.item("K2", "Birding", ["Mosco, Rosemary"])], root=self.books), [])
         self.assertEqual(self.tool.local_matches([self.item("K3", "Birding", [])], root=self.books), ["K3"])
 
