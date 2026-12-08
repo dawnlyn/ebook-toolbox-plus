@@ -773,6 +773,46 @@ class SessionFileTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.path.exists())
         self.assertFalse(client.logged_in)
 
+    async def test_env_identity_is_used_when_the_file_is_gone(self):
+        original = zlibrary_async.load_zlibrary_env
+        zlibrary_async.load_zlibrary_env = lambda *args, **kwargs: {
+            "remix_userid": "4242", "remix_userkey": "rk", "proxies": [], "domain": "", "download_dir": ""
+        }
+        self.addCleanup(setattr, zlibrary_async, "load_zlibrary_env", original)
+        client, transport = self.client({"/eapi/user/profile": self.PROFILE})
+
+        self.assertTrue(await client.restore_session())
+        self.assertEqual(transport.adopted, {"remix_userid": "4242", "remix_userkey": "rk"})
+        # 从 .env 恢复成功后补一份会话文件，下次不必再读配置
+        self.assertTrue(self.path.is_file())
+
+    async def test_the_file_wins_over_the_env_pair(self):
+        self.store({"remix_userid": "文件里的", "remix_userkey": "file-key"})
+        original = zlibrary_async.load_zlibrary_env
+        zlibrary_async.load_zlibrary_env = lambda *args, **kwargs: {
+            "remix_userid": "env-id", "remix_userkey": "env-key", "proxies": [], "domain": "", "download_dir": ""
+        }
+        self.addCleanup(setattr, zlibrary_async, "load_zlibrary_env", original)
+        client, transport = self.client({"/eapi/user/profile": self.PROFILE})
+
+        self.assertTrue(await client.restore_session())
+        self.assertEqual(transport.adopted["remix_userid"], "文件里的")
+
+    async def test_maybe_restore_waits_out_the_retry_window(self):
+        self.store()
+        client, transport = self.client({"/eapi/user/profile": (513, "<html>Verifying</html>")})
+        loop = asyncio.get_running_loop()
+
+        self.assertFalse(await client.maybe_restore())
+        self.assertEqual(len(transport.calls), 1)
+        # 冷却期内再问不会重复打站点
+        self.assertFalse(await client.maybe_restore())
+        self.assertEqual(len(transport.calls), 1)
+
+        client._restore_at = loop.time() - zlibrary_async.SESSION_RETRY_SECONDS - 1
+        self.assertFalse(await client.maybe_restore())
+        self.assertEqual(len(transport.calls), 2)
+
     async def test_close_keeps_the_file_for_the_next_start(self):
         client, _transport = self.client({"/rpc.php": json.dumps({"response": {}})})
         await client.login("someone@example.com", "secret")

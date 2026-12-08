@@ -122,6 +122,9 @@ async def get_zlib_client_for_state(state, domain: str | None = None) -> ZlibCli
         state.zlib_fingerprint = fingerprint
         # 新建客户端时先试上一次留下的身份 cookie，没过期就不用再点登录
         await client.restore_session()
+    elif not client.logged_in:
+        # 上一次没问到（断网、513）就之后接着试，60 秒内不重复打站点
+        await client.maybe_restore()
     return client
 
 

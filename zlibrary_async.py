@@ -59,6 +59,8 @@ LOGIN_PAYLOAD = {
 }
 
 REMIX_COOKIES = ("remix_userid", "remix_userkey")
+# 恢复登录态的最短重试间隔：未登录时每个请求都会试一次，不加节流就等于反复打站点
+SESSION_RETRY_SECONDS = 60.0
 FALLBACK_DOWNLOAD_DIR = Path(__file__).resolve().parent / "output" / "zlibrary"
 # 身份 cookie 的本地缓存：后端重启后先复用它，不必再打登录接口
 SESSION_FILE = Path(__file__).resolve().parent / "output" / "zlib_session.json"
@@ -107,6 +109,7 @@ class ZlibClient:
         self.cookies: dict = {}
         self.profile = None
         self.logged_in = False
+        self._restore_at = 0.0
         self.download_dir = self.resolve_download_dir(None)
         self._transport = transport
         self._transport_factory = transport_factory or (
@@ -231,24 +234,17 @@ class ZlibClient:
             pass
 
     async def restore_session(self) -> bool:
-        """会话文件里的身份还有效就直接接着用，不需要再点登录。
+        """用已保存的身份接着用，不需要再点登录。
 
-        只在后端新建客户端时调用一次：文件缺失、内容不成套、或站点确认已过期，都清掉文件
-        并保持未登录，之后的登录交给用户，不再反复试探。
+        先看会话文件，没有就退到 `.env` 里那对 `ZLIBRARY_REMIX_*`（设置页本来就在写）。
+        站点明确不认这套身份时才删掉文件；断网、503/513 这类"没问到"只当本次未登录，
+        凭据留着，下次请求再试。
         """
         if self.logged_in:
             return True
-        if not SESSION_FILE.is_file():
-            return False
-        try:
-            payload = json.loads(SESSION_FILE.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return False
-        if not isinstance(payload, dict):
-            return False
-
-        pairs = {name: str(payload.get(name) or "") for name in REMIX_COOKIES}
-        if not all(pairs.values()):
+        self._restore_at = asyncio.get_running_loop().time()
+        pairs = self._read_session_file() or self._env_identity()
+        if not pairs:
             return False
 
         await self.transport.adopt_cookies(pairs, self.domain)
@@ -257,15 +253,43 @@ class ZlibClient:
         alive = await self.session_alive()
         if alive:
             self.profile = self._describe_session("session")
+            if not SESSION_FILE.is_file():
+                await self.save_session()
             return True
         if alive is None:
-            # 断网或被墙住不代表身份作废：这次按未登录处理，但保留会话文件
             self.cookies = {}
             self.profile = None
             self.logged_in = False
             return False
         await self.logout()
         return False
+
+    async def maybe_restore(self) -> bool:
+        """未登录时再试一次恢复；两次尝试至少间隔 ``SESSION_RETRY_SECONDS``，不反复打站点。"""
+        if self.logged_in:
+            return True
+        now = asyncio.get_running_loop().time()
+        if self._restore_at and now - self._restore_at < SESSION_RETRY_SECONDS:
+            return False
+        return await self.restore_session()
+
+    @staticmethod
+    def _read_session_file() -> dict:
+        try:
+            payload = json.loads(SESSION_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(payload, dict):
+            return {}
+        pairs = {name: str(payload.get(name) or "").strip() for name in REMIX_COOKIES}
+        return pairs if all(pairs.values()) else {}
+
+    @staticmethod
+    def _env_identity() -> dict:
+        """`.env` 里已有的 `remix_userid`/`remix_userkey`，没有会话文件时也能直接当登录态。"""
+        config = load_zlibrary_env()
+        pairs = {name: str(config.get(name) or "").strip() for name in REMIX_COOKIES}
+        return pairs if all(pairs.values()) else {}
 
     async def session_alive(self):
         """读一次自己的主页接口验证身份 cookie。
