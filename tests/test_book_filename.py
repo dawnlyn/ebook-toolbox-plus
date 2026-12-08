@@ -2,7 +2,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from zlibrary_async_const import all_authors, book_filename, free_stem, name_taken, shorten_title, strip_forbidden
+from zlibrary_async_const import (
+    MAX_AUTHOR_CHARS,
+    MAX_TITLE_CHARS,
+    all_authors,
+    book_filename,
+    free_stem,
+    name_taken,
+    shorten_title,
+    strip_forbidden,
+)
 
 
 class StripTests(unittest.TestCase):
@@ -98,6 +107,24 @@ class FilenameTests(unittest.TestCase):
     def test_the_same_author_in_the_tail_is_not_stacked(self):
         self.assertEqual(book_filename('活着 (余华)', ['余华']), '活着 (余华)')
         self.assertEqual(book_filename('活着 (余华)', ['牛大春']), '活着 (余华) (牛大春)')
+
+
+    def test_overlong_author_is_capped_at_32_characters(self):
+        title = '现代生物化学与分子生物学仪器与设备'
+        author = '雷东锋编著, (英)R.I. 弗雷谢尼, (英)G.N. 斯泰赛, (美)J.M. 奥尔贝奇著 , 章静波, 陈实平等译'
+        got = book_filename(title, [author])
+        inner = got[len(title) + 2:-1]
+
+        self.assertEqual(len(inner), MAX_AUTHOR_CHARS)
+        self.assertTrue(inner.endswith('…'))
+        self.assertTrue(inner.startswith('雷东锋编著'))
+        self.assertEqual(len(got), len(title) + MAX_AUTHOR_CHARS + 3)
+
+    def test_long_title_and_long_author_both_stay_within_their_own_caps(self):
+        got = book_filename('书' * 80, ['者' * 60])
+
+        self.assertEqual(got, '书' * 63 + '… (' + '者' * 31 + '…)')
+        self.assertLessEqual(len(got), MAX_TITLE_CHARS + MAX_AUTHOR_CHARS + 3)
 
 
 class AuthorListTests(unittest.TestCase):

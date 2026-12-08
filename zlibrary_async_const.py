@@ -60,6 +60,8 @@ MAX_COUNT = 50
 # 下载文件名规则：站点自己的命名格式是 `标题 (作者)`，多作者取第一位。
 WINDOWS_FORBIDDEN = '<>:"/\\|?*'
 MAX_TITLE_CHARS = 64
+# 站点常把全部作者与译者挤进一个 author 字段（上百字），不截断会顶爆 Windows 路径长度
+MAX_AUTHOR_CHARS = 32
 FALLBACK_STEM = "book"
 # 站点没有作者信息时的占位符，保证每个文件都符合 `标题 (作者)` 规则。
 UNKNOWN_AUTHOR = "Unknown"
@@ -108,20 +110,30 @@ def all_authors(authors) -> list[str]:
 NAME_TAIL = re.compile(r"\s*\(((?:[^()]|\([^()]*\))*)\)$")
 
 
+def shorten_author(author) -> str:
+    """作者限长 32 字符，超出同样以 ``…`` 收尾。
+
+    作者只按分隔符取第一位、其余原样保留（用户定的口径），所以这一层截断是防止整条路径过长
+    的唯一必要收敛，不动括号、国籍前缀这些"脏字符"。
+    """
+    return shorten_title(author, MAX_AUTHOR_CHARS)
+
+
 def book_filename(title, authors=None) -> str:
     """拼出不带扩展名的 `标题 (作者)`。
 
     作者依次取自 ``authors``、名字末尾已有的括号尾缀，都没有就用 ``Unknown`` 占位。
-    64 字截断只作用在标题部分，所以长书名截成 ``…`` 时作者仍然完整，也不会出现
-    ``… (Ge… (Unknown)`` 这种被截断的尾缀；同一位作者不会被叠成 ``X (余华) (余华)``。
+    截断分开算：标题主体限 64 字、作者限 32 字，长书名截成 ``…`` 时作者仍然完整，
+    作者过长也不会把整条路径顶爆；同一位作者不会被叠成 ``X (余华) (余华)``。
     """
     raw = strip_forbidden(title)
     match = NAME_TAIL.search(raw)
     tail = match.group(1).strip() if match else ""
-    author = first_author(authors) or tail
-    base = raw[: match.start()] if (match and author == tail) else raw
+    given = first_author(authors)
+    # 尾缀本身就是作者（或没有别的作者来源）时剥掉它，免得叠成两段括号
+    base = raw[: match.start()] if (match and (not given or given == tail)) else raw
     stem = shorten_title(base) or FALLBACK_STEM
-    return "%s (%s)" % (stem, author or UNKNOWN_AUTHOR)
+    return "%s (%s)" % (stem, shorten_author(given or tail) or UNKNOWN_AUTHOR)
 
 
 def name_taken(directory: Path, stem: str, suffix: str = "", ignore: Path | None = None, dotted: bool | None = None) -> bool:
