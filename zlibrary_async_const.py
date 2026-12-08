@@ -4,8 +4,10 @@ Request semantics follow the unofficial Z-Library API surface. Licensed
 materials are not vendored here; this module is an independent implementation.
 """
 
+import glob
 import re
 from enum import Enum
+from pathlib import Path
 
 
 DEFAULT_DOMAIN = "z-library.sk"
@@ -120,6 +122,41 @@ def book_filename(title, authors=None) -> str:
     base = raw[: match.start()] if (match and author == tail) else raw
     stem = shorten_title(base) or FALLBACK_STEM
     return "%s (%s)" % (stem, author or UNKNOWN_AUTHOR)
+
+
+def name_taken(directory: Path, stem: str, suffix: str = "", ignore: Path | None = None, dotted: bool | None = None) -> bool:
+    """目录里是否已经有这个名字。
+
+    没给 ``suffix`` 时默认连 ``X.pdf`` 这类"传输时补写了扩展名"的形态也算占用——下载前无法
+    预知最终扩展名，只看 ``X`` 会漏判。书名里的 ``[日]`` 是 glob 元字符，必须转义后再匹配。
+    """
+    if dotted is None:
+        dotted = not suffix
+    exact = directory / (stem + suffix)
+    if exact.exists() and exact != ignore:
+        return True
+    if not dotted:
+        return False
+    return any(path != ignore and path.is_file() for path in directory.glob(glob.escape(stem) + ".*"))
+
+
+def free_stem(directory: Path, stem: str, suffix: str = "", ignore: Path | None = None,
+              dotted: bool | None = None, reserved: set | None = None) -> str:
+    """没被占用就原样返回；占着则依次试 ``_1``、``_2``……每个书名各自从 1 数起。
+
+    ``reserved`` 是调用方的进程内占号集合：并发任务同时来取名时，只有盘上的文件不算占用，
+    别人刚占下、还没落盘的名字同样要跳过，否则两个任务会写进同一个文件互相覆盖。
+    """
+    candidate = stem
+    index = 0
+    while name_taken(directory, candidate, suffix, ignore=ignore, dotted=dotted) or (
+        reserved is not None and str(directory / candidate) in reserved
+    ):
+        index += 1
+        candidate = "%s_%d" % (stem, index)
+    if reserved is not None:
+        reserved.add(str(directory / candidate))
+    return candidate
 
 
 class ZlibError(Exception):

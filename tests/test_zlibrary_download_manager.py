@@ -11,7 +11,7 @@ from unittest import mock
 
 import zlibrary_download_manager as manager
 import zlibrary_download_store as store
-from zlibrary_async_const import ZlibConfigError, book_filename, strip_forbidden
+from zlibrary_async_const import ZlibConfigError, book_filename, free_stem, strip_forbidden
 
 
 class FakeClient:
@@ -54,29 +54,40 @@ class FakeClient:
             self.inflight -= 1
 
     @staticmethod
-    def _stem(filename_hint, authors, final_name):
-        """与真实客户端一致的取名规则：已成型的名字直接用，不再二次截断。"""
+    def _stem(directory, filename_hint, authors, final_name, reuse_path):
+        """与真实客户端一致：同书号才复用，同名但是别的书就另存 _1。"""
+        if reuse_path:
+            return Path(reuse_path)
         if final_name:
-            return strip_forbidden(final_name)
-        return book_filename(filename_hint, authors) if filename_hint else "book.epub"
+            stem = strip_forbidden(final_name)
+        elif filename_hint:
+            stem = book_filename(filename_hint, authors)
+        else:
+            stem = "book.epub"
+        return Path(directory) / free_stem(Path(directory), stem)
 
-    async def download_book(self, link, dest_dir=None, filename_hint="", authors=None, final_name="", on_progress=None):
-        stem = self._stem(filename_hint, authors, final_name)
+    async def download_book(self, link, dest_dir=None, filename_hint="", authors=None,
+                            final_name="", reuse_path="", on_progress=None):
+        target = self._stem(dest_dir, filename_hint, authors, final_name, reuse_path)
         self.inflight += 1
         self.peak = max(self.peak, self.inflight)
         try:
             await asyncio.sleep(0.01)
+            if reuse_path and Path(reuse_path).is_file():
+                # 与真实客户端一致：只有同书号才复用，复用不写盘也不下载
+                size = Path(reuse_path).stat().st_size
+                if on_progress:
+                    on_progress(size, size)
+                return {"path": str(reuse_path), "bytes": size, "total": size, "reused": True}
             behaviour = self.results.get(link, "ok")
             if behaviour == "boom":
                 raise RuntimeError("站点返回 503")
             if behaviour == "reused":
-                target = Path(dest_dir) / stem
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(b"earlier")
                 if on_progress:
                     on_progress(7, 7)
                 return {"path": str(target), "bytes": 7, "total": 7, "reused": True}
-            target = Path(dest_dir) / stem
             target.parent.mkdir(parents=True, exist_ok=True)
             if on_progress:
                 on_progress(3, 12)
@@ -314,6 +325,48 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         bare = rows["https://z-library.sk/dl/b"]
         self.assertEqual((bare["book_id"], bare["title"], bare["authors"]), ("", "", "[]"))
 
+    async def test_different_books_sharing_a_name_both_get_downloaded(self):
+        # 站点上不同书号可能有同一本书名的不同副本；按文件名判"已下过"会把后一本静默吞掉
+        client = FakeClient(self.target_dir)
+        tool = build_manager(self.root, client, limit=2)
+
+        await tool.enqueue([
+            {"link": "https://z-library.sk/dl/1", "filename_hint": "活着", "authors": ["余华"], "book_id": "16746468"},
+            {"link": "https://z-library.sk/dl/2", "filename_hint": "活着", "authors": ["余华"], "book_id": "16231524"},
+        ])
+        await tool.wait_all()
+        rows = {row["link"]: row for row in store.fetch_downloads(tool.db_path)}
+
+        self.assertEqual({row["status"] for row in rows.values()}, {"done"})
+        self.assertTrue((self.target_dir / "活着 (余华)").exists())
+        self.assertTrue((self.target_dir / "活着 (余华)_1").exists())
+        self.assertNotEqual(rows["https://z-library.sk/dl/1"]["path"], rows["https://z-library.sk/dl/2"]["path"])
+
+    async def test_the_same_book_id_reuses_the_file_on_disk(self):
+        client = FakeClient(self.target_dir)
+        tool = build_manager(self.root, client, limit=2)
+
+        await tool.enqueue([
+            {"link": "https://z-library.sk/dl/1", "filename_hint": "活着", "authors": ["余华"], "book_id": "16746468"}
+        ])
+        await tool.wait_all()
+        first = store.fetch_downloads(tool.db_path)[0]
+        (self.target_dir / "活着 (余华)").write_bytes(b"first")
+
+        await tool.enqueue([
+            {"link": "https://z-library.sk/dl/2", "filename_hint": "活着", "authors": ["余华"], "book_id": "16746468"}
+        ])
+        await tool.wait_all()
+        rows = {row["link"]: row for row in store.fetch_downloads(tool.db_path)}
+        second = rows["https://z-library.sk/dl/2"]
+
+        self.assertEqual(second["status"], "reused")
+        self.assertEqual(Path(second["path"]).name, "活着 (余华)")
+        self.assertEqual(len(list(self.target_dir.glob("活着 (余华)*"))), 1)
+        # 复用没有重写文件，内容还是第一次那份
+        self.assertEqual((self.target_dir / "活着 (余华)").read_bytes(), b"first")
+        self.assertEqual(first["status"], "done")
+
     async def test_long_title_still_lands_with_the_author_intact(self):
         # 踩过的坑：入队名字是对的，落盘时被二次截断成 “… (Ge… (Unknown)”
         client = FakeClient(self.target_dir)
@@ -505,14 +558,15 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_snapshot_reports_live_progress(self):
         class SlowClient(FakeClient):
-            async def download_book(self, link, dest_dir=None, filename_hint="", authors=None, final_name="", on_progress=None):
+            async def download_book(self, link, dest_dir=None, filename_hint="", authors=None,
+                                    final_name="", reuse_path="", on_progress=None):
                 self.inflight += 1
                 self.peak = max(self.peak, self.inflight)
                 on_progress(5, 20)
                 self.progressed = True
                 await asyncio.sleep(0.2)
                 on_progress(20, 20)
-                target = Path(dest_dir) / self._stem(filename_hint, authors, final_name)
+                target = self._stem(dest_dir, filename_hint, authors, final_name, reuse_path)
                 target.write_bytes(b"x" * 20)
                 self.inflight -= 1
                 return {"path": str(target), "bytes": 20, "total": 20, "reused": False}
@@ -594,14 +648,15 @@ class HangingClient(FakeClient):
         self.gate = asyncio.Event()
         self.cancelled = []
 
-    async def download_book(self, link, dest_dir=None, filename_hint="", authors=None, final_name="", on_progress=None):
+    async def download_book(self, link, dest_dir=None, filename_hint="", authors=None,
+                            final_name="", reuse_path="", on_progress=None):
         self.inflight += 1
         self.peak = max(self.peak, self.inflight)
         try:
             if on_progress:
                 on_progress(1000, 4000)
             await self.gate.wait()
-            target = Path(dest_dir) / self._stem(filename_hint, authors, final_name)
+            target = self._stem(dest_dir, filename_hint, authors, final_name, reuse_path)
             target.write_bytes(b"x" * 4000)
             return {"path": str(target), "bytes": 4000, "total": 4000, "reused": False}
         except asyncio.CancelledError:
@@ -1231,6 +1286,8 @@ class EnqueueAuthorFillTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.client.downloaded_calls, 1)
         self.assertTrue(all(row["name"] == "活着 (余华)" for row in self.rows().values()))
+        # 同一个书号被并发入队五次也只下一次，不会写出五份
+        self.assertEqual(len(list(self.books.glob("活着 (余华)*"))), 1)
 
     async def test_second_enqueue_within_the_window_reuses_the_cache(self):
         item = {"link": "https://z-library.sk/dl/a", "filename_hint": "活着", "authors": [], "book_id": "16231524"}

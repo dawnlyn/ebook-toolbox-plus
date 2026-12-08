@@ -33,6 +33,7 @@ from zlibrary_async_const import (
     ZlibConfigError,
     ZlibError,
     book_filename,
+    free_stem,
     normalize_domain,
     strip_forbidden,
 )
@@ -292,14 +293,16 @@ class ZlibClient:
         config = load_zlibrary_env(env_path)
         return await self.login(config["email"], config["password"])
 
-    async def download_book(self, link: str, dest_dir=None, filename_hint: str = "", authors=None, final_name: str = "", on_progress=None) -> dict:
+    async def download_book(self, link: str, dest_dir=None, filename_hint: str = "", authors=None,
+                            final_name: str = "", reuse_path: str = "", on_progress=None) -> dict:
         """Stream one book file to disk through the challenge-aware transport.
 
         ``link`` accepts a full ``/dl/...`` url or a bare download token.
         ``on_progress(done, total)`` is called per received chunk.
         名字按站点的 ``标题 (作者)`` 约定来。调用方（下载列表）已经拼好名字时传
-        ``final_name``，客户端不再二次截断，只删掉 Windows 禁用字符以防名字里带路径分隔符；
-        没有 ``final_name`` 才用 ``filename_hint`` 配 ``authors`` 现拼一次。
+        ``final_name``，客户端不再二次截断，只删掉 Windows 禁用字符以防名字里带路径分隔符。
+        ``reuse_path`` 是调用方按**书号**确认「同一本书已经在盘上」时给的那个文件；除此之外
+        同名一律让位给 ``_1``、``_2``，绝不把别的书的文件当成本本复用。
         """
         self._require_profile()
         if not link:
@@ -311,14 +314,17 @@ class ZlibClient:
 
         title = filename_hint or unquote(url.rstrip("/").split("/")[-1])
         stem = strip_forbidden(final_name) if final_name else book_filename(title, authors)
-        target = directory / stem
-        existing = _match_existing(target)
-        if existing is not None:
-            size = existing.stat().st_size
-            if on_progress:
-                on_progress(size, size)
-            return {"path": str(existing), "bytes": size, "total": size, "reused": True,
-                    "transport": None, "content_type": ""}
+
+        if reuse_path:
+            existing = Path(reuse_path)
+            if existing.is_file():
+                size = existing.stat().st_size
+                if on_progress:
+                    on_progress(size, size)
+                return {"path": str(existing), "bytes": size, "total": size, "reused": True,
+                        "transport": None, "content_type": ""}
+
+        target = directory / free_stem(directory, stem)
 
         transport = self.transport
         if not hasattr(transport, "fetch_binary"):
@@ -530,19 +536,6 @@ def _json_object(body: str, what: str) -> dict:
     if not isinstance(document, dict):
         raise ParseFailed("%s is not a JSON object" % what)
     return document
-
-
-def _match_existing(target: Path) -> Path | None:
-    """Find an already downloaded file, tolerating an extension added during transfer."""
-    if target.exists() and target.stat().st_size > 0:
-        return target
-    parent = target.parent
-    if not parent.exists():
-        return None
-    for candidate in parent.glob(f"{target.name}.*"):
-        if candidate.is_file() and candidate.stat().st_size > 0:
-            return candidate
-    return None
 
 
 def _booklist_page_url(mirror: str, reference: str, page: int) -> str:

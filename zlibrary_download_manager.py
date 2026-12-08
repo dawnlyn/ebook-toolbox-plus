@@ -25,6 +25,8 @@ from zlibrary_async_const import (
     ZlibConfigError,
     all_authors,
     book_filename,
+    free_stem,
+    strip_forbidden,
 )
 
 ALLOWED_DL_PREFIX = "/dl/"
@@ -141,6 +143,11 @@ class DownloadManager:
         self._quota = (0.0, None)
         self._author_cache = (0.0, "", None, False)
         self._author_loading = False
+        self._book_files_cache = None
+        # 已占下但还没落盘的目标名：并发任务不能抢同一个名字
+        self._reserved: set[str] = set()
+        # book_id -> Event：同一批里有任务正在下这本书，别的同书号任务等它下完直接复用
+        self._pending: dict[str, asyncio.Event] = {}
         self.mark_interrupted()
 
     def mark_interrupted(self) -> int:
@@ -172,6 +179,8 @@ class DownloadManager:
 
         # 下载历史这类条目不带作者，入队前按书号一次性补齐（整批共用一份站点书目）
         index = await self.downloaded_by_id(domain) if any(self._needs_author(e) for e in items) else {}
+        # 复用判定要看已有记录，本批开始时重扫一次库
+        self._book_files_cache = None
 
         created = []
         for entry in items:
@@ -214,8 +223,30 @@ class DownloadManager:
             )
             created.append(record_id)
             # 名字在入队这一刻一次成型（截断标题 → 取作者 → 拼接），下载环节只用它
-            self._spawn(record_id, link, name, subdir, domain)
+            self._spawn(record_id, link, name, subdir, domain, book_id)
         return created
+
+    def _book_files(self) -> dict:
+        """``{书号: 已下载文件路径}``，一批任务只扫一次库。
+
+        复用只看书号：同名的另一本书不能冒充"这本已经下过"，否则那本会被静默丢掉。
+        """
+        if self._book_files_cache is None:
+            cache = {}
+            for row in store.fetch_downloads(self.db_path, statuses=store.COMPLETED_STATUSES):
+                book_id = str(row.get("book_id") or "").strip()
+                path = row.get("path") or ""
+                if book_id and path and book_id not in cache:
+                    cache[book_id] = path
+            self._book_files_cache = cache
+        return self._book_files_cache
+
+    def _reuse_path(self, book_id: str) -> str:
+        """同一书号已经下过且文件还在盘上时返回那个文件，否则返回空。"""
+        if not book_id:
+            return ""
+        path = self._book_files().get(book_id) or ""
+        return path if path and Path(path).is_file() else ""
 
     @staticmethod
     def _needs_author(entry) -> bool:
@@ -268,8 +299,8 @@ class DownloadManager:
                     index.setdefault(key, payload)
         return index, True
 
-    def _spawn(self, record_id: int, link: str, name: str, subdir: str, domain) -> None:
-        task = asyncio.create_task(self._run(record_id, link, name, subdir, domain))
+    def _spawn(self, record_id: int, link: str, name: str, subdir: str, domain, book_id: str = "") -> None:
+        task = asyncio.create_task(self._run(record_id, link, name, subdir, domain, book_id))
         self._tasks[record_id] = task
         task.add_done_callback(lambda finished, key=record_id: self._tasks.pop(key, None))
 
@@ -280,6 +311,7 @@ class DownloadManager:
             return {"retried": 0, "ids": []}
 
         ids = []
+        self._book_files_cache = None
         for row in rows:
             ids.append(await self._retry_row(row))
         return {"retried": len(ids), "ids": ids}
@@ -295,6 +327,7 @@ class DownloadManager:
         if row["status"] != "failed":
             raise ZlibConfigError(f"编号 {record_id} 当前是 {row['status']}，只有失败的记录可以重试")
 
+        self._book_files_cache = None
         await self._retry_row(row)
         return {"retried": 1, "ids": [record_id]}
 
@@ -317,7 +350,7 @@ class DownloadManager:
             error="",
             finished_at="",
         )
-        self._spawn(row["id"], row["link"], row["name"], "", row.get("domain") or "")
+        self._spawn(row["id"], row["link"], row["name"], "", row.get("domain") or "", str(row.get("book_id") or ""))
         return row["id"]
 
     async def stop(self, record_id: int | None = None) -> dict:
@@ -549,14 +582,11 @@ class DownloadManager:
         """`wanted` 没被占用就用它，占着则依次试 ``wanted_1``、``wanted_2``……直到空位。
 
         计数只跟着书名走：``a.pdf`` 撞名得 ``a_1.pdf``，``b.epub`` 撞名得 ``b_1.epub``，
-        不会因为 ``a`` 已经编到 1 就跳去 2。
+        不会因为 ``a`` 已经编到 1 就跳去 2。改名只认完全相同的名字被占——不同扩展名的
+        两本书可以并存。
         """
-        target = source.with_name(wanted + source.suffix)
-        index = 0
-        while target.exists() and target != source:
-            index += 1
-            target = source.with_name("%s_%d%s" % (wanted, index, source.suffix))
-        return target
+        stem = free_stem(source.parent, wanted, source.suffix, ignore=source)
+        return source.with_name(stem + source.suffix)
 
     async def _metadata_name(self, row: dict, source: Path) -> str:
         """Authoritative ``标题 (作者)`` from the site, only when the record has a book link."""
@@ -603,7 +633,7 @@ class DownloadManager:
         except OSError:
             pass
 
-    async def _run(self, record_id: int, link: str, name: str, subdir: str, domain):
+    async def _run(self, record_id: int, link: str, name: str, subdir: str, domain, book_id: str = ""):
         state = {"done": 0, "total": 0, "rate": 0.0, "mark_at": time.monotonic(), "mark_done": 0}
         try:
             async with self._semaphore:
@@ -620,20 +650,46 @@ class DownloadManager:
                     if await self._quota_exhausted(client):
                         raise ZlibConfigError("当日下载配额已用尽")
 
-                    outcome = await client.download_book(
-                        target,
-                        dest_dir=directory,
-                        final_name=name,
-                        on_progress=lambda done, total: self._progress(state, done, total),
-                    )
+                    # 同一书号已经下过就复用那个文件；同批里有任务正在下这本就先等它
+                    reuse = self._reuse_path(book_id)
+                    waiter = self._pending.get(book_id) if (book_id and not reuse) else None
+                    if waiter is not None:
+                        await waiter.wait()
+                        reuse = self._reuse_path(book_id)
+
+                    claimed = ""
+                    gate = None
+                    if not reuse and name:
+                        claimed = free_stem(directory, strip_forbidden(name), reserved=self._reserved)
+                    if book_id and claimed:
+                        gate = asyncio.Event()
+                        self._pending[book_id] = gate
+                    try:
+                        outcome = await client.download_book(
+                            target,
+                            dest_dir=directory,
+                            final_name=claimed or name,
+                            reuse_path=reuse,
+                            on_progress=lambda done, total: self._progress(state, done, total),
+                        )
+                    finally:
+                        if claimed:
+                            self._reserved.discard(str(directory / claimed))
+                        if gate is not None and self._pending.get(book_id) is gate:
+                            self._pending.pop(book_id, None)
+                            gate.set()
                     written = int(outcome.get("bytes") or 0)
                     if not outcome.get("reused"):
                         self._spend_quota()
+                    landed = posix_path(outcome.get("path") or "")
+                    if book_id and self._book_files_cache is not None:
+                        self._book_files_cache.setdefault(book_id, landed)
                     store.update_download(
                         self.db_path,
                         record_id,
                         status="reused" if outcome.get("reused") else "done",
-                        path=posix_path(outcome.get("path") or ""),
+                        name=claimed or name,
+                        path=landed,
                         bytes_done=written,
                         bytes_total=int(outcome.get("total") or written),
                         finished_at=_stamp(),

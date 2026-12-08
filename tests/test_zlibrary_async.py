@@ -486,17 +486,45 @@ class BinaryDownloadTests(unittest.TestCase):
             # 净化后的文件名必须仍落在配置的下载目录里，不能穿越路径
             self.assertEqual(written.parent.resolve(), Path(temp_dir).resolve())
 
-    def test_existing_file_with_added_extension_is_reused(self):
+    def test_reuse_path_is_taken_without_a_request(self):
         transport = self.BinaryTransport()
         client = self.loggedIn(transport)
         with tempfile.TemporaryDirectory() as temp_dir:
             client.set_download_dir(temp_dir)
-            # 上一次传输补写了 .pdf 扩展名，本次应命中而不重复请求
-            Path(temp_dir, "keep (Unknown).pdf").write_bytes(b"PK0304 earlier")
-            outcome = self.run_async(client.download_book("https://x/dl/keep", filename_hint="keep"))
+            # 调用方按书号确认是同一本书，才复用那个文件
+            earlier = Path(temp_dir, "keep (Unknown).pdf")
+            earlier.write_bytes(b"PK0304 earlier")
+            outcome = self.run_async(
+                client.download_book("https://x/dl/keep", filename_hint="keep", reuse_path=str(earlier))
+            )
             self.assertTrue(outcome["reused"])
-            self.assertTrue(outcome["path"].replace(BS, "/").endswith("keep (Unknown).pdf"))
+            self.assertEqual(Path(outcome["path"]).resolve(), earlier.resolve())
             self.assertEqual(transport.urls, [])
+
+    def test_dead_reuse_path_falls_back_to_a_fresh_download(self):
+        transport = self.BinaryTransport()
+        client = self.loggedIn(transport)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            client.set_download_dir(temp_dir)
+            outcome = self.run_async(
+                client.download_book("https://x/dl/keep", filename_hint="keep",
+                                     reuse_path=str(Path(temp_dir, "没了.pdf")))
+            )
+            self.assertFalse(outcome["reused"])
+            self.assertEqual(len(transport.urls), 1)
+
+    def test_same_name_without_reuse_path_lands_a_numbered_copy(self):
+        transport = self.BinaryTransport()
+        client = self.loggedIn(transport)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            client.set_download_dir(temp_dir)
+            # 同名但没给 reuse_path，说明是另一本书：不能被当成"已下载"吞掉
+            Path(temp_dir, "keep (Unknown).pdf").write_bytes(b"someone else")
+            outcome = self.run_async(client.download_book("https://x/dl/keep", filename_hint="keep"))
+
+            self.assertFalse(outcome["reused"])
+            self.assertTrue(outcome["path"].replace(BS, "/").endswith("keep (Unknown)_1"))
+            self.assertEqual(len(transport.urls), 1)
 
     def test_file_is_named_title_space_author(self):
         transport = self.BinaryTransport()
@@ -554,26 +582,30 @@ class BinaryDownloadTests(unittest.TestCase):
         seen = []
         with tempfile.TemporaryDirectory() as temp_dir:
             client.set_download_dir(temp_dir)
-            Path(temp_dir, "keep (Unknown).epub").write_bytes(b"PK0304 earlier")
+            earlier = Path(temp_dir, "keep (Unknown).epub")
+            earlier.write_bytes(b"PK0304 earlier")
             outcome = self.run_async(
-                client.download_book("https://x/dl/keep", filename_hint="keep", on_progress=lambda done, total: seen.append((done, total)))
+                client.download_book("https://x/dl/keep", filename_hint="keep", reuse_path=str(earlier),
+                                     on_progress=lambda done, total: seen.append((done, total)))
             )
             self.assertTrue(outcome["reused"])
             self.assertEqual(seen, [(14, 14)])
             self.assertEqual(transport.urls, [])
 
-    def test_existing_file_is_reused_without_a_request(self):
+    def test_second_download_of_the_same_name_is_numbered(self):
         transport = self.BinaryTransport()
         client = self.loggedIn(transport)
         with tempfile.TemporaryDirectory() as temp_dir:
             client.set_download_dir(temp_dir)
-            first = self.run_async(client.download_book("https://x/dl/keep", filename_hint="keep.epub"))
+            first = self.run_async(client.download_book("https://x/dl/keep", final_name="keep.epub"))
             calls_after_first = len(transport.urls)
-            second = self.run_async(client.download_book("https://x/dl/keep", filename_hint="keep.epub"))
+            # 没有 reuse_path 就当是另一本书：另存一份，不吞掉
+            second = self.run_async(client.download_book("https://x/dl/keep", final_name="keep.epub"))
 
             self.assertFalse(first["reused"])
-            self.assertTrue(second["reused"])
-            self.assertEqual(len(transport.urls), calls_after_first)
+            self.assertFalse(second["reused"])
+            self.assertEqual(len(transport.urls), calls_after_first + 1)
+            self.assertEqual(Path(second["path"]).name, "keep.epub_1")
 
     def test_transport_without_binary_support_is_reported(self):
         client = ZlibClient(domain="z-library.sk", transport=FakeTransport({"rpc.php": LOGIN_OK}))

@@ -1,6 +1,8 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from zlibrary_async_const import all_authors, book_filename, shorten_title, strip_forbidden
+from zlibrary_async_const import all_authors, book_filename, free_stem, name_taken, shorten_title, strip_forbidden
 
 
 class StripTests(unittest.TestCase):
@@ -111,6 +113,39 @@ class AuthorListTests(unittest.TestCase):
     def test_no_authors_yields_an_empty_list(self):
         self.assertEqual(all_authors(None), [])
         self.assertEqual(all_authors([]), [])
+
+
+class FreeStemTests(unittest.TestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temp.cleanup)
+        self.dir = Path(self._temp.name)
+
+    def test_the_exact_name_and_an_added_extension_both_count_as_taken(self):
+        (self.dir / '书.pdf').write_bytes(b'x')
+        self.assertTrue(name_taken(self.dir, '书'))
+        self.assertFalse(name_taken(self.dir, '书', dotted=False))
+
+    def test_glob_metacharacters_in_a_title_are_matched_literally(self):
+        # 作者里的方括号是 glob 元字符，不转义就会误判占用
+        stem = '猫语大辞典 ([日]今泉忠明)'
+        self.assertFalse(name_taken(self.dir, stem))
+        (self.dir / (stem + '.pdf')).write_bytes(b'x')
+        self.assertTrue(name_taken(self.dir, stem))
+
+    def test_each_stem_counts_from_one(self):
+        (self.dir / 'a.pdf').write_bytes(b'x')
+        (self.dir / 'b.pdf').write_bytes(b'x')
+        self.assertEqual(free_stem(self.dir, 'a'), 'a_1')
+        self.assertEqual(free_stem(self.dir, 'b'), 'b_1')
+        self.assertEqual(free_stem(self.dir, 'c'), 'c')
+
+    def test_ignore_lets_a_file_keep_its_own_numbered_name(self):
+        # plain 名字被别的文件占着，而这本书自己已经是 a_1：改名要认出 "还是我自己"，不再抬号
+        source = self.dir / 'a_1.pdf'
+        source.write_bytes(b'x')
+        (self.dir / 'a.pdf').write_bytes(b'other')
+        self.assertEqual(free_stem(self.dir, 'a', '.pdf', ignore=source), 'a_1')
 
 
 if __name__ == '__main__':
