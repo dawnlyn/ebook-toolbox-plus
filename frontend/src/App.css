@@ -852,6 +852,25 @@ button:disabled {
   font-size: 0.78rem;
 }
 
+/* 登录按钮左边的登录态文本 */
+.login-state {
+  font-size: 0.78rem;
+  white-space: nowrap;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+}
+
+.login-state.ok {
+  color: var(--success-color);
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.login-state.off {
+  color: var(--text-secondary);
+}
+
 /* 下载历史工具条：已加载条数与「按序号选中」区间输入 */
 .loaded-note {
   display: flex;

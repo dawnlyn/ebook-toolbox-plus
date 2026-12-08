@@ -123,7 +123,11 @@ export default function AccountBar({ domain, onDomainChange, onLoginState, logge
       const payload = await response.json();
       if (payload.ok) {
         onLoginState(true, payload);
-        flash('登录成功');
+        const saved = Boolean(payload.remix_userkey_present);
+        flash(
+          saved ? '登录成功，身份已存到本地，重启后端不用再登录' : '登录成功，但站点没返回 userkey，这次登录态存不住',
+          !saved
+        );
         void loadQuota();
       } else {
         onLoginState(false, null);
@@ -237,6 +241,12 @@ export default function AccountBar({ domain, onDomainChange, onLoginState, logge
             {note.text}
           </span>
         ) : null}
+        <span
+          className={`login-state ${logged ? 'ok' : 'off'}`}
+          title={logged ? '身份来自上次保存的登录态，重启后端后自动恢复' : '未登录：点「登录」后身份会存到本地，重启不必再登'}
+        >
+          {logged ? '已登录' : '未登录'}
+        </span>
         <button type="button" onClick={login} disabled={busy !== null}>
           {busy === 'login' ? '登录中…' : '登录'}
         </button>
