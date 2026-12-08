@@ -7,9 +7,7 @@ source_files: []
 depends_on: []
 related_to:
     - path: zlibrary_workflows
-      reason: 前端控制台编排 Z-Library 账户配置与电子书批量下载，直接调用 zlibrary_workflows 的 CLI 入口脚本驱动后端处理流程。
-    - path: tests
-      reason: tests 套件覆盖 React/Vite 前端入口点与 CLI 工具，验证前端控制台与后端脚本编排的正确性。
+      reason: 前端 api.ts 调用 /api/zlib/download、/api/zlib/downloads/*、/api/zlib/local-downloads 等端点，由根后端转调 zlibrary_workflows 的 curl_cffi 下载器执行批量下载。
 kk_module_id: 05a8dbcb-6225-4426-9789-2680afbec04b
 kk_ordinal: 3
 kk_cards:

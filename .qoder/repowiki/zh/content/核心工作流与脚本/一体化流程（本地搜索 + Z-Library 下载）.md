@@ -8,6 +8,12 @@
 - [local_ebooks_workflow.py](file://local_ebooks_workflow.py)
 - [zlibrary_runtime.py](file://zlibrary_runtime.py)
 - [env_config.py](file://env_config.py)
+- [web_api.py](file://web_api.py)
+- [zlibrary_download_manager.py](file://zlibrary_download_manager.py)
+- [zlibrary_download_store.py](file://zlibrary_download_store.py)
+- [zlibrary_async_const.py](file://zlibrary_async_const.py)
+- [frontend/src/DownloadsPage.tsx](file://frontend/src/DownloadsPage.tsx)
+- [frontend/src/api.ts](file://frontend/src/api.ts)
 - [README.md](file://README.md)
 </cite>
 
@@ -19,7 +25,7 @@
 5. [详细组件分析](#详细组件分析)
 6. [依赖关系分析](#依赖关系分析)
 7. [性能考量](#性能考量)
-8. [故障排查指南](#故障排查指南)
+8. [常见问题](#常见问题)
 9. [结论](#结论)
 
 ## 引言
@@ -30,6 +36,8 @@
 - `collect_local_ebooks.py`：负责从本地硬盘查找清单中的电子书并复制到输出目录，同时维护 `处理结果.txt` 作为阶段契约文件。
 - `download_ebooks_from_zlibrary.py`：基于同一份 `处理结果.txt` 中的「未找到的文件清单」，调用 Z-Library 接口搜索并批量下载，同时回写进度与配额状态。
 
+此外，Web UI 还暴露了一条「文件名修复」接口，可在本地搜索结果已经落地之后，按站点元信息把文件统一重命名为 `标题 (作者)` 形式，从而补齐一体化流程在最后一步的命名一致性保证。
+
 ## 项目结构
 
 与一体化流程直接相关的源码集中在仓库根目录，下图展示这些文件之间的组织关系与数据流向。
@@ -38,6 +46,7 @@
 graph TB
     subgraph "编排层"
         A["collect_ebooks_with_booklists.py"]
+        A2["web_api.py<br/>POST /api/zlib/downloads/fix-names"]
     end
     subgraph "本地搜索层"
         B["collect_local_ebooks.py"]
@@ -46,38 +55,52 @@ graph TB
     subgraph "Z-Library 下载层"
         D["download_ebooks_from_zlibrary.py"]
         E["zlibrary_runtime.py"]
+        F["zlibrary_download_manager.py"]
+        G["zlibrary_download_store.py"]
+    end
+    subgraph "前端"
+        H["DownloadsPage.tsx"]
+        I["api.ts"]
     end
     subgraph "配置层"
-        F["env_config.py"]
-        G[".env"]
+        J["env_config.py"]
+        K[".env"]
     end
     subgraph "中间产物"
-        H["处理结果.txt"]
-        I["download_progress.json"]
-        J["_file_index.sqlite3"]
-        K["单本好书/"]
+        L["处理结果.txt"]
+        M["download_progress.json"]
+        N["_file_index.sqlite3"]
+        O["_downloads.db"]
+        P["单本好书/"]
     end
 
     A --> B
     A --> D
+    A2 --> F
+    F --> G
     B --> C
     D --> E
-    E --> F
-    F --> G
-    A --> H
-    A --> I
-    B --> J
-    B --> K
-    D --> K
+    E --> J
+    J --> K
+    A --> L
+    A --> M
+    B --> N
+    B --> P
+    D --> P
+    H --> I
+    I --> A2
+    F --> O
 ```
 
 **图示来源**
 - [collect_ebooks_with_booklists.py:1-111](file://collect_ebooks_with_booklists.py#L1-L111)
-- [collect_local_ebooks.py:1-663](file://collect_local_ebooks.py#L1-L663)
+- [web_api.py:595-604](file://web_api.py#L595-L604)
+- [collect_local_ebooks.py:451-663](file://collect_local_ebooks.py#L451-L663)
 - [download_ebooks_from_zlibrary.py:1-302](file://download_ebooks_from_zlibrary.py#L1-L302)
-- [local_ebooks_workflow.py:1-58](file://local_ebooks_workflow.py#L1-L58)
-- [zlibrary_runtime.py:1-52](file://zlibrary_runtime.py#L1-L52)
-- [env_config.py:1-56](file://env_config.py#L1-L56)
+- [zlibrary_download_manager.py:202-285](file://zlibrary_download_manager.py#L202-L285)
+- [zlibrary_download_store.py:25-70](file://zlibrary_download_store.py#L25-L70)
+- [frontend/src/DownloadsPage.tsx:108-140](file://frontend/src/DownloadsPage.tsx#L108-L140)
+- [frontend/src/api.ts:171-175](file://frontend/src/api.ts#L171-L175)
 
 ### 关键产物约定
 
@@ -86,10 +109,12 @@ graph TB
 | `处理结果.txt` | 每个书单输出目录内 | 第一阶段写入已找到/未找到清单；第二阶段读取缺失清单并回写成功项 |
 | `download_progress.json` | 输出目录根下 | 记录 Z-Library 下载的配额、已处理结果文件、统计与开始时间 |
 | `_file_index.sqlite3` | 搜索目录根下 | SQLite 索引文件，避免每次都遍历磁盘 |
+| `_downloads.db` | Web UI 工作目录下 | 下载队列持久化表，新增 `name_fixed` 列追踪重命名状态 |
 | `单本好书/` | 输出目录下 | 书单仅含一本书时的专属收纳目录 |
 
 **本节来源**
 - [collect_ebooks_with_booklists.py:30-45](file://collect_ebooks_with_booklists.py#L30-L45)
+- [zlibrary_download_store.py:33-70](file://zlibrary_download_store.py#L33-L70)
 - [local_ebooks_workflow.py:1-12](file://local_ebooks_workflow.py#L1-L12)
 
 ## 核心组件
@@ -182,9 +207,50 @@ flowchart TD
 - [zlibrary_runtime.py:1-52](file://zlibrary_runtime.py#L1-L52)
 - [env_config.py:1-56](file://env_config.py#L1-L56)
 
+### `POST /api/zlib/downloads/fix-names` —— 文件名修复
+
+除了 CLI 编排链路之外，Web API 还提供 `/api/zlib/downloads/fix-names` 端点，用于在下载记录已经落地之后，统一把文件名规范化为 `标题 (作者)`。它由 `web_api.py` 暴露，委托给 `ZLibraryDownloader.fix_names()` 执行，后者再调用底层数据库查询和站点元信息查询。
+
+触发条件与行为：
+- 仅处理 `status` 为 `done` 或 `reused` 且 `name_fixed` 字段不等于 `"ok"` 的记录；已标记为正确的行会被直接跳过。
+- 没有 `path` 或 `book_url` 中不包含 `/book/<token>/` 的行直接记作 `skipped`，不修改任何记录，等待下次重新入队。
+- 对每条记录调用 `_fix_one`：先从 book URL 提取 10 字符 book token，再经下载并发信号量限流后请求站点详情页元信息；取不到标题、本地文件不存在、目标文件已存在或文件重命名失败，都记录 `failed` 及具体原因。
+- 成功后通过 `source.replace(target)` 原子重命名，并把 `name`、`path`、`name_fixed="ok"`、`error=""` 写回下载库。
+- 返回值是一个结构化摘要 `checked / renamed / already / failed / skipped`，前缀被包裹在 `{ "ok": True }` 响应体中交给前端渲染提示文案。
+
+```mermaid
+flowchart TD
+    Req(["POST /api/zlib/downloads/fix-names"]) --> Manager["ZLibraryDownloader.fix_names()"]
+    Manager --> Query["store.fetch_downloads(db_path)<br/>筛选 status∈{done,reused}<br/>且 name_fixed != ok"]
+    Query --> Empty{"结果为空?"}
+    Empty -->|"是"| ReturnEmpty["返回 {checked:0,<br/>renamed:0,already:0,failed:0,skipped:0}"]
+    Empty -->|"否"| Gather["asyncio.gather(_fix_one(row))"]
+    Gather --> One{"row.path 或<br/>book_url/token 有效?"}
+    One -->|"否"| Skipped["记为 skipped"]
+    One -->|"是"| Detail["get_by_id(token)<br/>受下载并发信号量限流"]
+    Detail --> TitleOk{"拿到标题?"}
+    TitleOk -->|"否"| FailedMeta["name_fixed=failed<br/>原因：元信息里没有标题"]
+    TitleOk -->|"是"| Exists{"源文件仍存在?"}
+    Exists -->|"否"| FailedPath["name_fixed=failed<br/>原因：本地文件已不在记录的路径"]
+    Exists -->|"是"| SameStem{"stem == 期望名称?"}
+    SameStem -->|"是"| Already["name_fixed=ok<br/>already += 1"]
+    SameStem -->|"否"| Collide{"目标名冲突?"}
+    Collide -->|"是"| FailedExist["name_fixed=failed<br/>原因：目标文件名已存在"]
+    Collide -->|"否"| Rename["source.replace(target)<br/>回写 name/path/name_fixed"]
+    Rename --> Renamed["renamed += 1"]
+```
+
+**本节来源**
+- [web_api.py:595-604](file://web_api.py#L595-L604)
+- [zlibrary_download_manager.py:202-285](file://zlibrary_download_manager.py#L202-L285)
+- [zlibrary_download_store.py:33-70](file://zlibrary_download_store.py#L33-L70)
+- [frontend/src/api.ts:171-175](file://frontend/src/api.ts#L171-L175)
+- [frontend/src/DownloadsPage.tsx:108-140](file://frontend/src/DownloadsPage.tsx#L108-L140)
+- [zlibrary_async_const.py:86-92](file://zlibrary_async_const.py#L86-L92)
+
 ## 架构总览
 
-下图展示一体化流程各模块之间的运行时交互关系。编排器只关心两件事：产出一份正确的中间产物，然后交给下一级消费。
+下图展示一体化流程各模块之间的运行时交互关系。编排器只关心两件事：产出一份正确的中间产物，然后交给下一级消费；Web 侧则在下载完成后提供额外的文件名规范化能力。
 
 ```mermaid
 sequenceDiagram
@@ -196,6 +262,9 @@ sequenceDiagram
     participant Zlib as "download_ebooks_from_zlibrary"
     participant Runtime as "zlibrary_runtime"
     participant Env as ".env"
+    participant WebAPI as "web_api.fix-names"
+    participant Manager as "zlibrary_download_manager"
+    participant Store as "zlibrary_download_store"
 
     User->>Orchestrator: process_ebooks(list_dir, search_dir, output_dir)
     Orchestrator->>Local: generate_file_list / check_file_list_update
@@ -214,6 +283,12 @@ sequenceDiagram
     Zlib->>Zlib: read_missing_books / search_and_download_book
     Zlib->>Result: update_result_file 回写成功项
     Zlib->>Zlib: save_progress 断点续传
+    WebAPI->>Manager: fix_names()
+    Manager->>Store: fetch_downloads()
+    Store-->>Manager: {status,name,path,book_url,name_fixed,...}
+    Manager->>Runtime: get_by_id(token) 获取站点头部元信息
+    Manager->>Manager: _fix_one / _mark_name
+    Manager-->>WebAPI: {checked,renamed,already,failed,skipped}
 ```
 
 **图示来源**
@@ -221,6 +296,8 @@ sequenceDiagram
 - [collect_local_ebooks.py:451-663](file://collect_local_ebooks.py#L451-L663)
 - [download_ebooks_from_zlibrary.py:1-302](file://download_ebooks_from_zlibrary.py#L1-L302)
 - [zlibrary_runtime.py:1-52](file://zlibrary_runtime.py#L1-L52)
+- [web_api.py:595-604](file://web_api.py#L595-L604)
+- [zlibrary_download_manager.py:202-285](file://zlibrary_download_manager.py#L202-L285)
 - [env_config.py:1-56](file://env_config.py#L1-L56)
 
 ## 详细组件分析
@@ -268,7 +345,7 @@ sequenceDiagram
 | 输出 | `处理结果.txt`、复制后的电子书、索引 | `处理结果.txt` 更新、`download_progress.json` | 汇总日志与最终路径 |
 | 幂等依据 | 进度文件 + 同名目录判定 | `processed_file_list` + `download_progress.json` | 各阶段内部幂等 |
 
-为什么需要独立编排脚本而非直接拼接两条命令？原因在于**中间文件的语义契约与生命周期管理**。本地阶段输出的 `处理结果.txt` 格式必须被下载阶段精确解析（`处理总结：`、`已找到并复制的文件：`、`未找到的文件清单：` 三段结构），而编排脚本还承担了：
+为什么需要独立编排脚本而非直接拼接两条命令？原因在于**中间文件的语义契约与生命周期管理**。本地阶段输出的 `处理结果.txt` 格式必须被下载阶段精确解析（`处理总结：`、`已找到并复制的文件：`、`未找到的文件清单：` 三段结构），而编排脚本还承担着：
 - 在 Z-Library 阶段启动前清空旧的下载断点，防止上次残留的配额统计误导本次执行。
 - 在目录模式下额外注入一次补偿重试，弥补首次扫描可能因索引失效导致的漏网之鱼。
 - 提供「剪贴板模式快速路径」与「多书单批量模式」的统一入口，使 Web UI 无需关心两套分支。
@@ -293,10 +370,12 @@ sequenceDiagram
 | `main` (Z-Lib) | `root_dir`, `progress_file` | 查找并处理待处理的结果文件 |
 | `generate_file_list` | `search_dir`, `folders_to_update` | 重建/增量更新索引 |
 | `process_book_list` | `list_file`, `search_dir`, `from_clipboard`, `output_dir`, `clipboard_content` | 处理单个清单 |
+| `POST /api/zlib/downloads/fix-names` | 无参数 | 按站点元信息把 `done`/`reused` 且 `name_fixed≠ok` 的记录重命名为 `标题 (作者)` |
 
 **本节来源**
 - [collect_ebooks_with_booklists.py:105-111](file://collect_ebooks_with_booklists.py#L105-L111)
 - [download_ebooks_from_zlibrary.py:232-245](file://download_ebooks_from_zlibrary.py#L232-L245)
+- [web_api.py:595-604](file://web_api.py#L595-L604)
 
 ### 典型使用场景
 
@@ -306,12 +385,14 @@ sequenceDiagram
 2. 调用 `process_ebooks(list_dir, SEARCH_DIR, OUTPUT_DIR)`。
 3. 第一阶段输出每个书单对应的 `处理结果.txt` 与已复制文件；若某书未命中，会落在 `未找到的文件清单：` 段。
 4. 第二阶段自动读取缺失清单并调用 Z-Library 下载，同时更新 `处理结果.txt` 与 `download_progress.json`。
+5. （可选）在 Web UI 点击「修复文件名」按钮，或通过 `fixDownloadNames()` 发起 POST 请求，把已经落地的书籍重命名为 `标题 (作者)` 形式。
 
 #### 场景二：二次执行幂等性
 
 - 第一阶段：若某书单已存在同名目录，`classify_list_file` 返回 `existing_dir`，跳过处理；同时把该清单写入 `本地书整理_处理进度.txt`。
 - 第一阶段内：`previously_copied` 集合会跳过已在 `处理结果.txt` 中记录过的书名，避免重复复制。
 - 第二阶段：`find_pending_result_files` 会排除已写入 `stats.processed_file_list` 的结果文件，配合 `download_progress.json` 实现断点续传；配额耗尽时抛出 `QUOTA_EXCEEDED` 终止队列但依然保存进度。
+- 文件名修复：`fix_names()` 只对 `status` 为 `done`/`reused` 且 `name_fixed != 'ok'` 的记录重试；已成功的行直接记入 `already`，因此重复点击不会重复请求站点元信息，也不会产生副作用。
 
 ```mermaid
 stateDiagram-v2
@@ -324,6 +405,8 @@ stateDiagram-v2
     补全下载阶段 --> 已完成 : 全部处理完毕
     补全下载阶段 --> 配额耗尽 : 剩余次数为0
     配额耗尽 --> 已完成 : 保存断点后退出
+    已完成 --> 文件名修复 : done/reused 且 name_fixed!=ok
+    文件名修复 --> 已完成 : checked/renamed/already/failed/skipped
 ```
 
 [此图为概念流程图，不涉及具体代码映射]
@@ -368,6 +451,20 @@ Z-Library 普通账号每日下载配额为 10 本，超额后会触发 `QUOTA_E
 **本节来源**
 - [download_ebooks_from_zlibrary.py:256-302](file://download_ebooks_from_zlibrary.py#L256-L302)
 
+#### 问题四：文件名修复反复点击却报失败
+
+现象：点击「修复文件名」后提示失败，但下一批文件并未继续尝试。
+
+原因与建议：
+- 只有 `status` 为 `done` 或 `reused` 且 `name_fixed` 字段不等于 `"ok"` 的行才会被处理。只要某行曾经被标记为 `ok`，即使下一次站点元信息查询失败，该行也不会再被重复拉取。
+- 当 `path` 为空或 `book_url` 中不含 `/book/<token>/` 时，行为是 `skipped` 而非失败——这类记录需要在重新入队时附带书籍页链接。
+- 真正的失败会落库到 `name_fixed=failed` 与对应 `error` 字段（例如「元信息里没有标题」「本地文件已不在记录的路径」「目标文件名已存在」「重命名失败」）。排查时应直接查看这些行的 error 字段，而不是认为整个请求失败。
+- 修复接口通过下载并发信号量限流，网络异常会转为 `failed` 并保留错误串，下次点击即可重试，已成功的行不受影响。
+
+**本节来源**
+- [zlibrary_download_manager.py:202-285](file://zlibrary_download_manager.py#L202-L285)
+- [web_api.py:595-604](file://web_api.py#L595-L604)
+
 ## 依赖关系分析
 
 ```mermaid
@@ -380,22 +477,32 @@ graph LR
     ZLib --> Runtime["zlibrary_runtime.py"]
     Runtime --> Auth["env_config.py"]
     Runtime --> API["Zlibrary.py"]
+    WebAPI["web_api.py"] --> Manager["zlibrary_download_manager.py"]
+    Manager --> Store["zlibrary_download_store.py"]
+    Manager --> Const["zlibrary_async_const.py"]
+    Frontend["DownloadsPage.tsx"] --> WebAPI
+    Frontend --> ApiTS["frontend/src/api.ts"]
 ```
 
 **图示来源**
 - [collect_ebooks_with_booklists.py:8-12](file://collect_ebooks_with_booklists.py#L8-L12)
 - [download_ebooks_from_zlibrary.py:10-19](file://download_ebooks_from_zlibrary.py#L10-L19)
-- [zlibrary_runtime.py:1-7](file://zlibrary_runtime.py#L1-L7)
+- [web_api.py:595-604](file://web_api.py#L595-L604)
+- [zlibrary_download_manager.py:1-20](file://zlibrary_download_manager.py#L1-L20)
+- [frontend/src/DownloadsPage.tsx:1-5](file://frontend/src/DownloadsPage.tsx#L1-L5)
+- [frontend/src/api.ts:1-3](file://frontend/src/api.ts#L1-L3)
 
 耦合关系简要说明：
 - 编排器对本地层与下载层均为**单向调用**，没有反向回调，耦合度低。
 - 唯一真正的「紧耦合」是 `处理结果.txt` 的三段文本契约，由两方共同遵守。
 - 认证链路 `download_ebooks_from_zlibrary -> zlibrary_runtime -> env_config` 是清晰的一层依赖，且失败时抛出 `ValueError` 以便上层感知。
+- Web 侧的「文件名修复」通过 `POST /api/zlib/downloads/fix-names` 走独立的 `web_api → zlibrary_download_manager → zlibrary_download_store` 链路，不与 `处理结果.txt` 或 `download_progress.json` 互相影响，可安全地在全流程之后再调用。
 
 **本节来源**
 - [collect_ebooks_with_booklists.py:8-12](file://collect_ebooks_with_booklists.py#L8-L12)
 - [download_ebooks_from_zlibrary.py:10-19](file://download_ebooks_from_zlibrary.py#L10-L19)
 - [zlibrary_runtime.py:1-52](file://zlibrary_runtime.py#L1-L52)
+- [web_api.py:595-604](file://web_api.py#L595-L604)
 
 ## 性能考量
 
@@ -404,6 +511,7 @@ graph LR
 - **网络节流**：Z-Library 下载循环中内置 `time.sleep(2)` 以避免请求过于频繁；每处理完一个结果文件后额外休眠 5 秒，降低瞬时并发。
 - **内存占用**：书单内容与结果文件均以逐行方式读写，不做一次性全量字符串拼接，内存压力可控。
 - **I/O 安全**：重试阶段仅在确实存在新增命中时才重写结果文件，避免无意义的落盘。
+- **元信息查询并发**：文件名修复端点通过 `self._semaphore` 复用下载并发门限，单次点击最多并行拉起有限数量的站点详情请求，不会无界增长网络连接。
 
 [本节为通用指导，不引用具体源码片段]
 
@@ -416,10 +524,13 @@ graph LR
 | 第一阶段卡住不动 | 检查首次索引是否正在生成 `_file_index.sqlite3`；或考虑增大 `force_threshold_hours` 阈值 |
 | 某本书多次重复复制 | 检查输出目录是否已有同名文件；`search_file` 与 `_find_same_content_file` 均已防重，需确认文件名规范化一致 |
 | 编排出错后后续书单不再执行 | 查看 `output_dir/_处理错误.txt` 定位第一个失败的书单名 |
+| 点击「修复文件名」返回 0 个已改名 | 确认确有 `status` 为 `done`/`reused` 且 `name_fixed != ok` 的记录；若全部为 `already` 表示已正确 |
+| 文件名修复报告失败 | 查看对应行的 `name_fixed` 与 `error` 字段，常见原因是缺少书籍链接、目标名冲突或原文件已不存在；修复后再次点击即可重试 |
 
 **本节来源**
 - [collect_local_ebooks.py:560-600](file://collect_local_ebooks.py#L560-L600)
 - [download_ebooks_from_zlibrary.py:256-302](file://download_ebooks_from_zlibrary.py#L256-L302)
+- [zlibrary_download_manager.py:202-285](file://zlibrary_download_manager.py#L202-L285)
 
 ## 结论
 
@@ -427,5 +538,6 @@ graph LR
 - **用契约文件替代函数间参数传递**（`处理结果.txt`），让两个独立的子系统可以解耦演进。
 - **以进度文件驱动幂等与续传**，使第二次执行天然回到正确状态。
 - **以异常隔离与配额中断保护整体体验**，单点失败不拖垮全局。
+- **以 REST 接口补充最后一步的命名一致性**，`POST /api/zlib/downloads/fix-names` 在不干扰主链路的前提下，对 `done`/`reused` 且 `name_fixed≠ok` 的记录按站点元信息统一重命名为 `标题 (作者)`。
 
-对于使用者而言，只需准备书单与本地书库路径，即可一键得到尽可能完整的电子书收藏；对于开发者而言，新增能力时应首先明确它对 `处理结果.txt` 格式的影响，并保持 `collect_ebooks_with_booklists.py` 对中间产物生命周期的独占管理。
+对于使用者而言，只需准备书单与本地书库路径，即可一键得到尽可能完整的电子书收藏；对于开发者而言，新增能力时应首先明确它对 `处理结果.txt` 格式的影响，并保持 `collect_ebooks_with_booklists.py` 对中间产物生命周期的独占管理，同时遵循「失败可重试、成功幂等」的原则扩展 Web 侧辅助工具。

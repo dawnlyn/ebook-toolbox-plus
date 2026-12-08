@@ -12,7 +12,7 @@ source_files: []
 depends_on: []
 related_to:
     - path: tests
-      reason: unittest 套件覆盖 zlibrary 运行时、eAPI 客户端及本地书单端到端工作流，是 zlibrary_workflows 的直接测试来源。
+      reason: test_zlibrary_transport.py 直接 import zlibrary_transport 与 zlibrary_async_const、test_zlibrary_runtime.py 覆盖运行时入队/等待门/目录抢占逻辑，构成对 zlibrary_workflows 核心组件的单元测试。
 kk_module_id: f4639a86-f346-4086-b43e-c5605ba1d300
 kk_cards:
     architecture_design:

@@ -11,6 +11,7 @@
 - [web_api.py](file://web_api.py)
 - [tests/test_zlibrary_runtime.py](file://tests/test_zlibrary_runtime.py)
 - [tests/test_env_config.py](file://tests/test_env_config.py)
+- [tests/test_zlibrary_async.py](file://tests/test_zlibrary_async.py)
 - [tests/test_zlibrary_transport.py](file://tests/test_zlibrary_transport.py)
 </cite>
 
@@ -30,7 +31,7 @@
 
 ## 引言
 
-本仓库中有两套对 Z-Library eapi 的访问方案：`Zlibrary.py` 是基于 `curl_cffi.requests.AsyncSession` 的单文件异步客户端，`zlibrary_runtime.py` 在其上方提供同步语义的运行装配层，负责从 `.env` 推导 `remix_userid` / `remix_userkey`、拒绝空凭据，并通过 `find_pending_result_files` 为批量处理提供去重入口。与之并存的 `zlibrary_async.*` 以 `ZlibClient.from_env` 为中心，把代理、域名、DOM 解析和浏览器降级收拢进分页器体系；它的 `download_book(link, dest_dir, filename_hint, on_progress)` 通过传输层的 `fetch_binary` 完成真正的流式落盘。
+本仓库中有两套对 Z-Library eapi 的访问方案：`Zlibrary.py` 是基于 `curl_cffi.requests.AsyncSession` 的单文件异步客户端，`zlibrary_runtime.py` 在其上方提供同步语义的运行装配层，负责从 `.env` 推导 `remix_userid` / `remix_userkey`、拒绝空凭据，并通过 `find_pending_result_files` 为批量处理提供去重入口。与之并存的 `zlibrary_async.*` 以 `ZlibClient.from_env` 为中心，把代理、域名、DOM 解析和浏览器降级收拢进分页器体系；它的 `download_book(link, dest_dir, filename_hint, authors=None, on_progress)` 通过传输层的 `fetch_binary` 完成真正的流式落盘，并使用 `zlibrary_async_const.book_filename(title, authors)` 按“标题 (作者)”规则生成最终文件名。
 
 HTTP 面板位于 `web_api.py`，暴露 `/api/zlib/recommended`、`/api/zlib/booklists/books` 以及旧版的 `/api/zlib/eapi/{endpoint}`。本文按当前实现组织说明，同时保留与 `zlibrary_async.*` 互补关系的对比内容，避免把两者的行为互相移植。
 
@@ -60,7 +61,7 @@ graph TB
     subgraph "异步辅助栈"
         AsyncClient["zlibrary_async.ZlibClient"]
         Transport["zlibrary_transport.Transport<br/>CurlTransport / BrowserTransport"]
-        Const["zlibrary_async_const"]
+        Const["zlibrary_async_const<br/>book_filename / MIME_EXTENSIONS"]
         Diamwall["zlibrary_diamwall"]
         Dom["zlibrary_async_dom"]
     end
@@ -76,11 +77,9 @@ graph TB
     MakeClient --> SDK
     FindPending --> SDK
     Const --> AsyncClient
-    EnvFile --> AsyncClient
     AsyncClient --> Transport
     Transport --> Diamwall
     Transport --> Const
-    Transport --> Dom
     EnvFile --> WApi
     WApi --> AsyncClient
     WApi --> SDK
@@ -92,6 +91,7 @@ graph TB
 - [Zlibrary.py:1-57](file://Zlibrary.py#L1-L57)
 - [zlibrary_async.py:1-60](file://zlibrary_async.py#L1-L60)
 - [zlibrary_transport.py:1-40](file://zlibrary_transport.py#L1-L40)
+- [zlibrary_async_const.py:54-96](file://zlibrary_async_const.py#L54-L96)
 
 **章节来源**
 - [zlibrary_runtime.py:1-58](file://zlibrary_runtime.py#L1-L58)
@@ -346,9 +346,10 @@ sequenceDiagram
 | 构造参数 | `email/password`、`remix_userid/remix_userkey`、`domain`、`proxies`、`timeout` | `proxies`、`domain`、`impersonate`、`timeout`、`transport`、`transport_factory` |
 | 登录方式 | `login` 与 `login_with_token` 两套协程 | 仅 `login(email, password)` |
 | 搜索返回形态 | `search(...)` 返回 eapi JSON | `SearchPaginator` 游标 |
-| 下载二进制 | `download_book(book)` 真实下载 | `download_book(link, dest_dir, filename_hint, on_progress)` 流式落盘 |
+| 下载二进制 | `download_book(book)` 真实下载 | `download_book(link, dest_dir, filename_hint, authors, on_progress)` 流式落盘 |
 | 下载入参形式 | 书目 `book["id"]` / `book["hash"]` | 完整下载链接或裸下载令牌 |
 | 配额 | `get_downloads_left()` | `get_limits()` |
+| 命名策略 | `description + "." + extension` | `book_filename(filename_hint, authors)`，生成 `标题 (作者)` |
 
 两者的共同点在于：都调用 `https://{domain}/eapi/*` 或站点镜像形式的基础路径，都由 `headless` 之外的事务决定是否需要浏览器降级，并且都不能由上层直接拼装 URL——应各自暴露的方法完成。选择 `Zlibrary.py` 通常是在希望继承原有“搜书 + 下载”语义、并希望把 `download_book` 的两段网络纳入自己的重试策略时；选择 `zlibrary_async.*` 则更适合需要分页器、DOM 解析、WAF 挑战解析与 HTML 限额页面的场景。
 
@@ -359,7 +360,7 @@ sequenceDiagram
 3. **实际落盘通过传输层的 `fetch_binary` 完成。** 若当前 `transport` 没有 `fetch_binary` 属性，会抛出 `ZlibConfigError("当前传输层不支持文件下载")`。
 
 **章节来源**
-- [zlibrary_async.py:238-276](file://zlibrary_async.py#L238-L276)
+- [zlibrary_async.py:210-276](file://zlibrary_async.py#L210-L276)
 
 ---
 
@@ -425,7 +426,28 @@ flowchart TD
 **章节来源**
 - [zlibrary_transport.py:230-246](file://zlibrary_transport.py#L230-L246)
 - [zlibrary_transport.py:350-390](file://zlibrary_transport.py#L350-L390)
-- [zlibrary_async_const.py](file://zlibrary_async_const.py)
+- [zlibrary_async_const.py:36-45](file://zlibrary_async_const.py#L36-L45)
+
+### 文件名规则：`标题 (作者)` 与重复调用幂等
+
+`ZlibClient.download_book` 的目标文件由 `book_filename(title, authors)` 计算得出：
+
+1. `title` 优先取 `filename_hint`；若为空则把 `link` 最后一段 URL segment（去掉 query 与尾部 `/`）做 `unquote` 当作标题。
+2. 调用 `book_filename(title, authors)`，它先用 `shorten_title` 清洗 Windows 非法字符并按 `MAX_TITLE_CHARS = 64` 截断，再从 `authors` 中取 `first_author`。
+3. `first_author` 接受两种输入形状：字符串，或带 `author` 键的 dict；跳过空串。若有作者则拼接为 `f"{stem} ({author})"`，否则只返回 `stem`。
+4. 最终目标为 `directory / book_filename(title, authors)`。
+5. 因为文件名已经完全规范化且不包含路径分隔符，调用方即使反复传入 `filename_hint` 为同一个值，也不会改名字，从而满足“重复调用不再改名”的幂等需求。
+
+测试用例覆盖了这一行为：
+
+- `test_existing_file_with_added_extension_is_reused` 说明上一次落盘补写的 `.pdf` 会在下一次以相同 hint 命中。
+- `test_file_is_named_title_space_author` 传入 `filename_hint="植物知道地球的奥秘"` 与 `authors=[{"author": "戴维·比尔林"}]`，断言输出路径以 `植物知道地球的奥秘 (戴维·比尔林)` 结尾。
+- `test_bare_token_is_expanded_and_hint_is_sanitized` 确认 bare token 被展开为 `https://z-library.sk/dl/abc/..evil`，而文件名本身不含 `/`、`\`、`:`，且落在配置的下载目录内。
+
+**章节来源**
+- [zlibrary_async.py:210-276](file://zlibrary_async.py#L210-L276)
+- [zlibrary_async_const.py:54-96](file://zlibrary_async_const.py#L54-L96)
+- [tests/test_zlibrary_async.py:422-484](file://tests/test_zlibrary_async.py#L422-L484)
 
 ### 复用分支与 `reused` 契约
 
@@ -439,7 +461,7 @@ flowchart TD
 因此上层契约是：收到 `reused=True` 意味着零网络开销，但返回结果中不应再有有效 `content` 字节——真正的 `bytes` 来自文件系统。`zlibrary_async.py` 的返回值结构为 `{"path", "bytes", "total", "reused", "transport", "content_type"}`，其中 `content_type` 与 `transport` 仅在非复用路径填充。
 
 **章节来源**
-- [zlibrary_async.py:238-276](file://zlibrary_async.py#L238-L276)
+- [zlibrary_async.py:210-276](file://zlibrary_async.py#L210-L276)
 - [zlibrary_async.py:430-446](file://zlibrary_async.py#L430-L446)
 
 ### `on_progress` 回调契约
@@ -463,19 +485,20 @@ flowchart TD
 
 ### `Zlibrary.download_book` 与流式版本的对比
 
-| 项目 | `Zlibrary.download_book(book)` | `ZlibClient.download_book(link, dest_dir, filename_hint, on_progress)` |
+| 项目 | `Zlibrary.download_book(book)` | `ZlibClient.download_book(link, dest_dir, filename_hint, authors, on_progress)` |
 | --- | --- | --- |
 | 输入 | 书目字典，需含 `book["id"]` 与 `book["hash"]` | 完整 URL 或裸下载令牌 |
 | 第一次请求 | `/eapi/book/{id}/{hash}/file` 取 metadata | 直连最终下载 URL |
 | 第二次请求 | 使用 `authority` 头发起 `downloadLink` 的 GET | 交由传输层处理，必要时求解 DiamWall 挑战 |
 | 返回值 | `(filename, bytes)` 或 `None` | `{"path","bytes","total","reused","transport","content_type"}` |
 | 落盘 | 调用方负责落盘与命名 | 内置流式落盘、`.part` 原子替换 |
+| 命名策略 | `description + "." + extension` | `book_filename(title, authors)`，生成 `标题 (作者)` |
 | 进度通知 | 无 | 可选 `on_progress(done, total)` |
 | 失败表现 | 第二阶段状态非 200 返回 `None` | 抛 `ParseFailed`，附带 `http_status` |
 
 **章节来源**
 - [Zlibrary.py:300-327](file://Zlibrary.py#L300-L327)
-- [zlibrary_async.py:238-276](file://zlibrary_async.py#L238-L276)
+- [zlibrary_async.py:210-276](file://zlibrary_async.py#L210-L276)
 
 ---
 
@@ -546,6 +569,7 @@ graph LR
 - 目标目录由 `dest_dir` 或 `self.download_dir` 决定；后者优先取 `.env` 中 `ZLIBRARY_DOWNLOAD_DIR`，再回退到 `output/zlibrary`。
 - 实际落盘期间使用 64 KiB 的固定 chunk 大小（`CHUNK_SIZE = 1 << 16`），每次写入都会触发一次 `on_progress`。
 - 目标目录通过 `directory.mkdir(parents=True, exist_ok=True)` 创建，失败时传播原始 OSError。
+- **对没有 `fetch_binary` 的传输层直接报错，而不是静默返回空结果。** 这已在 `tests/test_zlibrary_transport.py` 中作为回归保护：若某传输实现遗漏该方法，会得到明确的 `ZlibConfigError("当前传输层不支持文件下载")`。
 
 `ZLIBRARY_DOWNLOAD_DIR` 的环境解析在 `env_config.load_zlibrary_env` 中完成：匹配 `ZLIBRARY_DOWNLOAD_DIR` 时写入 `config["download_dir"]`，并对值调用 `strip()` 和 `.replace("\\", "/")`。这意味着 Windows 风格的反斜杠路径会被归一化为正斜杠，例如 `E:\zth\books` → `E:/zth/books`。测试 `test_download_dir_normalizes_backslashes` 对此做了明确断言，缺失时 `download_dir` 默认为空字符串，再由 `ZlibClient.resolve_download_dir` 还原为 `output/zlibrary`。
 
@@ -565,10 +589,9 @@ graph LR
 - [zlibrary_runtime.py:14-58](file://zlibrary_runtime.py#L14-L58)
 - [Zlibrary.py:26-57](file://Zlibrary.py#L26-L57)
 - [Zlibrary.py:300-327](file://Zlibrary.py#L300-L327)
-- [zlibrary_async.py:238-276](file://zlibrary_async.py#L238-L276)
+- [zlibrary_async.py:210-276](file://zlibrary_async.py#L210-L276)
 - [env_config.py:54-65](file://env_config.py#L54-L65)
 - [web_api.py:606-646](file://web_api.py#L606-L646)
-- [tests/test_env_config.py:97-114](file://tests/test_env_config.py#L97-L114)
 
 ---
 
@@ -672,6 +695,22 @@ graph LR
 **章节来源**
 - [zlibrary_async.py:260-270](file://zlibrary_async.py#L260-L270)
 
+#### 传输层没有 `fetch_binary` 时报错路径
+
+**现象：** 调用 `download_book` 时抛出 `ZlibConfigError("当前传输层不支持文件下载")`。
+
+**原因：** 构建 `ZlibClient` 时使用的 `transport` 对象（或 `transport_factory` 返回的对象）没有实现 `fetch_binary` 方法。常见于使用了只支持 `fetch` 的 mock 或极简传输实现，而不是真实的 `CurlTransport`。
+
+**处理方法：**
+
+1. 检查调用处的 `transport` / `transport_factory` 参数是否指向了能实现 `fetch_binary(url, dest, timeout, on_progress)` 的对象。
+2. 若在单元测试中替换传输层，需要实现 `fetch_binary` 方法并模拟流式响应体，或直接使用 `CurlTransport(session_factory=lambda: fake_session)`。
+3. 断言期望的异常类型为 `ZlibConfigError`，并用 `str(exc)` 校验消息中包含“当前传输层不支持文件下载”。
+
+**章节来源**
+- [zlibrary_async.py:238-252](file://zlibrary_async.py#L238-L252)
+- [tests/test_zlibrary_transport.py:210-277](file://tests/test_zlibrary_transport.py#L210-L277)
+
 ### 网络超时与稳定性建议
 
 当前 `Zlibrary` 所有网络调用都带有 `timeout=self.timeout`，默认 `TIMEOUT_TOTAL = 180.0`；`search`、`get_downloads_left`、`get_profile` 等协程也会传播超时。但仍需注意以下几点：
@@ -707,7 +746,7 @@ graph LR
 **章节来源**
 - [Zlibrary.py:200-215](file://Zlibrary.py#L200-L215)
 - [Zlibrary.py:357-370](file://Zlibrary.py#L357-L370)
-- [tests/test_zlibrary_runtime.py:16-144](file://tests/test_zlibrary_runtime.py#L16-L144)
+- [tests/test_zlibrary_runtime.py:16-144](file://tests/test_zlibrary_runtime.py#L16-144)
 
 ### 书单与推荐页面的适配
 
@@ -738,12 +777,13 @@ graph LR
 | `test_create_zlibrary_client_requires_auth_and_authenticates_tokens` | 空 `ZLibraryAuth` 抛 `ValueError`；有效凭证返回注入的 `client_factory` 类型，并调用 `login_with_token(remix_userid, remix_userkey)` |
 | `test_find_pending_result_files_filters_processed_entries` | 已存在于 `processed_files` 的路径被过滤 |
 
-`tests/test_env_config.py` 新增了对 `ZLIBRARY_DOWNLOAD_DIR` 的反斜杠归一化断言，并用 `sorted(config)` 校验键集里包含 `download_dir`；`tests/test_zlibrary_transport.py` 的 `FetchBinaryTests.test_html_body_is_rejected_and_no_file_written` 断言 200 响应中的 HTML 正文会抛出 `ParseFailed`，且目标路径不会被创建。阅读现有文档或调用示例时应特别留意这些变化：`load_zlibrary_auth` 必须 `await`，不能按同步函数使用；`create_zlibrary_client` 也是协程；返回的客户端是一个支持 `_get` / `_post` / `get_profile` / `search` / `download_book` 等协程的对象，而不是一个已立即登录的阻塞对象。
+`tests/test_env_config.py` 新增了对 `ZLIBRARY_DOWNLOAD_DIR` 的反斜杠归一化断言，并用 `sorted(config)` 校验键集里包含 `download_dir`；`tests/test_zlibrary_transport.py` 的 `FetchBinaryTests.test_html_body_is_rejected_and_no_file_written` 断言 200 响应中的 HTML 正文会抛出 `ParseFailed`，且目标路径不会被创建；`tests/test_zlibrary_async.py` 则新增了 `test_file_is_named_title_space_author` 等用例，用于验证新签名的 `download_book` 使用 `authors` 生成 `标题 (作者)` 风格文件名，以及在传输层缺少 `fetch_binary` 时抛出明确的 `ZlibConfigError`。阅读现有文档或调用示例时应特别留意这些变化：`load_zlibrary_auth` 必须 `await`，不能按同步函数使用；`create_zlibrary_client` 也是协程；返回的客户端是一个支持 `_get` / `_post` / `get_profile` / `search` / `download_book` 等协程的对象，而不是一个已立即登录的阻塞对象。
 
 **章节来源**
 - [tests/test_zlibrary_runtime.py:1-144](file://tests/test_zlibrary_runtime.py#L1-L144)
 - [tests/test_env_config.py:97-114](file://tests/test_env_config.py#L97-L114)
 - [tests/test_zlibrary_transport.py:150-200](file://tests/test_zlibrary_transport.py#L150-200)
+- [tests/test_zlibrary_async.py:422-484](file://tests/test_zlibrary_async.py#L422-L484)
 
 ---
 
@@ -757,7 +797,7 @@ graph LR
 
 `Zlibrary.py` 是当前对 eapi 的实际 HTTP 客户端：`domain` 控制基础域名，`proxies` 经 `_fold_proxies` 统一后传入 `AsyncSession`，`HEADERS` 携带 User-Agent 与 Accept，cookie 由 `_cookies` 属性动态组成，而 `login` 与 `login_with_token` 构成两种会话建立路径。对外方法族覆盖了登录、个人资料、搜索、下载、图片、已下载、收藏、计划、注册、验证码与配额查询等能力；`download_book` 是唯一真正发起二次二进制下载的公开方法，`get_downloads_left` 则以 `downloads_limit` 默认 10 表达“普通账号每天 10 本”的配额概念。
 
-在同一仓库中，`zlibrary_async.*` 提供了另一组互补接口：它以 `ZlibClient.from_env` 为中心，把 proxy、domain、browser 降级与 DOM 分页解析收拢进分页器体系，并把下载行为收束到 `download_book(link, dest_dir, filename_hint, on_progress)`。这个接口的特点是：
+在同一仓库中，`zlibrary_async.*` 提供了另一组互补接口：它以 `ZlibClient.from_env` 为中心，把 proxy、domain、browser 降级与 DOM 分页解析收拢进分页器体系，并把下载行为收束到 `download_book(link, dest_dir, filename_hint, authors=None, on_progress)`。这个接口的特点是：
 
 - 入参 `link` 兼容完整 URL 与裸下载令牌。
 - 同名非空目标文件命中后直接返回，零网络开销。
@@ -765,6 +805,8 @@ graph LR
 - 实际 I/O 由 `CurlTransport.fetch_binary` 完成，使用 `stream=True` 分块拉取，预读首块做 HTML 检测，全部写入临时 `.part` 后再原子 `replace`，失败时清理残档。
 - `Content-Type` 与 `Content-Disposition` 共同决定最终后缀，无后缀时补扩展。
 - 对每个 chunk 与首次写入后都调用 `on_progress(done, total)`，复用分支也以 `(size, size)` 跑一次满进度。
+- **文件名由 `zlibrary_async_const.book_filename(title, authors)` 计算，生成“标题 (作者)”样式；无作者时只使用标题，且不包含扩展名，因此重复调用同一个 hint 不会改变文件名。**
+- **若传输层没有 `fetch_binary`，会立即抛 `ZlibConfigError("当前传输层不支持文件下载")`，避免把缺失能力误报为“文件为空”。**
 
 `web_api.py` 则在此基础上暴露了两个关键的 REST 入口：`/api/zlib/recommended` 调用 `get_user_recommended`，对书籍链接按当前站点归一为 10 位 token 并丢弃占位封面，`limit` 默认 24；`/api/zlib/booklists/books` 调用 `booklist_books(list_url, page)`，以 DOM 中的真实标记解析作者、格式与大小，不再依赖已移除的 papi BooklistItem 路径。旧版的 `/api/zlib/eapi/{endpoint}` 虽然仍保留在 `EAPI_READ_ONLY` 表中，但不再承载书单或推荐的主数据流。
 

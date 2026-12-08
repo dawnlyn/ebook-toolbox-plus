@@ -14,35 +14,32 @@ kk_cards:
         id: 75101136-fdc0-4617-873e-bc165e2abdfa
         title: ebook-toolbox-plus 电子书处理工具箱（根模块）
     coding_conventions:
-        id: 3d15d649-82b3-4ac6-b202-d7925cbd8100
+        id: d0c75194-50cb-4b03-9383-f8584d46cbc4
         title: ebook-toolbox-plus 电子书处理工具箱（根模块）
     overview:
         id: 7aca0f02-8974-400b-8379-95f9c52e278e
         title: ebook-toolbox-plus 电子书处理工具箱（根模块）
     tech_stack:
-        id: 43dbd16f-a6b0-4243-ad32-ccd5370ba90d
-        title: ebook-toolbox-plus 电子书处理工具箱（根模块）
-    unique_setup_and_commands:
-        id: b1415b1e-fd69-4828-8041-2104c0e8f35f
+        id: a6b69f27-3fd6-4f06-b435-cb20d1305a86
         title: ebook-toolbox-plus 电子书处理工具箱（根模块）
     build_system:
         id: 90c9794d-ca14-40a8-a4ae-fd3e086e9c44
-        title: 构建系统：无顶层编排，Python 直运 + Vite/TS 前端产物消费与下载列表/设置页新增组件
+        title: 构建系统：无顶层编排，Python 直运 + Vite/TS 前端产物消费（含登录态提示与下载复用判定测试覆盖）
     configuration_system:
         id: 2f2fa80e-77a3-42b4-a13d-bb0c0982cecd
-        title: Z-Library 凭据与下载队列配置：项目根 .env、并发数与前后端下载列表/设置页
+        title: Z-Library 凭据与下载队列配置体系：文件名取用策略、本地下载书号匹配、身份会话缓存与登录态 UI 反馈
     dependency_management:
         id: 430984ce-0b63-41de-af08-369aa877ad17
-        title: 依赖管理：Python 无清单 + npm 双锁、前端新增下载列表/设置页与状态钩子
+        title: 依赖管理：Python 无清单散列 + frontend 双锁 (npm/pnpm)
     error_handling:
         id: 6579a126-bee7-4504-876a-95fed60578a4
-        title: 错误处理：ZlibError 异常族、下载入队与 DownloadManager 状态持久化（含前端 ZlibEnvelope）
+        title: 错误处理：ZlibError 异常族、前端登录态提示与 .login-state 样式
     frontend_style:
         id: 477154f7-27d1-46eb-994a-d62fe3bb70c2
         title: 前端样式：原生 CSS + CSS 变量主题的暗色玻璃拟态工作台界面
     logging_system:
         id: e6320b68-a3fd-4a03-98af-761d14c97d9e
-        title: Z-Library 下载器日志系统（logging.getLogger('zlibrary_downloader')）
+        title: 双日志模式：Z-Library 书单下载器的 logging.getLogger('zlibrary_downloader') 与 AZW3/EPUB 脚本的 log_lines 追加文件
 kk_repo_cards:
     - build_system
     - configuration_system

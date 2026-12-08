@@ -1,9 +1,9 @@
 # 知识卡导出索引文件
 schema_version: 1
 locale: zh-CN
-commit: db921f8fe3f53d90b645a2fb5f926b2d5819cf39
+commit: 355aa21df520a3f62a568a669a934640f917395c
 branch: qoder
-exported_at: "2026-12-05T23:54:59Z"
+exported_at: "2026-12-08T01:28:40Z"
 modules:
     duplicate_finder_workflow:
         dir_name: 重复文件查找与清理工作流
@@ -26,9 +26,7 @@ modules:
         depends_on: []
         related_to:
             - path: zlibrary_workflows
-              reason: 前端控制台编排 Z-Library 账户配置与电子书批量下载，直接调用 zlibrary_workflows 的 CLI 入口脚本驱动后端处理流程。
-            - path: tests
-              reason: tests 套件覆盖 React/Vite 前端入口点与 CLI 工具，验证前端控制台与后端脚本编排的正确性。
+              reason: 前端 api.ts 调用 /api/zlib/download、/api/zlib/downloads/*、/api/zlib/local-downloads 等端点，由根后端转调 zlibrary_workflows 的 curl_cffi 下载器执行批量下载。
     misc_utilities:
         dir_name: 电子书辅助工具集（misc_utilities）
         title: 电子书辅助工具集（misc_utilities）
@@ -43,7 +41,9 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: duplicate_finder_workflow
+              reason: 两者均为扁平化的命令行工具脚本集（duplicate_finder_workflow.py/find_duplicated_files.py 与 clean_booknames/doc2md/env_config），共享 .env 解析与单入口 CLI 模式，服务于同一工具箱生态但业务目的不同。
     root:
         dir_name: ebook-toolbox-plus 电子书处理工具箱（根模块）
         title: ebook-toolbox-plus 电子书处理工具箱（根模块）
@@ -84,4 +84,4 @@ modules:
         depends_on: []
         related_to:
             - path: tests
-              reason: unittest 套件覆盖 zlibrary 运行时、eAPI 客户端及本地书单端到端工作流，是 zlibrary_workflows 的直接测试来源。
+              reason: test_zlibrary_transport.py 直接 import zlibrary_transport 与 zlibrary_async_const、test_zlibrary_runtime.py 覆盖运行时入队/等待门/目录抢占逻辑，构成对 zlibrary_workflows 核心组件的单元测试。

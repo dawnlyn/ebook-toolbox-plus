@@ -21,3 +21,6 @@ kk_cards:
     tech_stack:
         id: febb2a4b-56a8-413e-acb1-4058ee3ccc12
         title: 单元测试套件（tests）
+    unique_setup_and_commands:
+        id: 9317dcf0-1301-4464-899c-852d0e04155b
+        title: 单元测试套件（tests）

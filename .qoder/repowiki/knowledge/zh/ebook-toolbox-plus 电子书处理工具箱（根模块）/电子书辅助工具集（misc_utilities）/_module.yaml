@@ -11,7 +11,9 @@ scope:
     - rename_epub_with_catalog.py
 source_files: []
 depends_on: []
-related_to: []
+related_to:
+    - path: duplicate_finder_workflow
+      reason: 两者均为扁平化的命令行工具脚本集（duplicate_finder_workflow.py/find_duplicated_files.py 与 clean_booknames/doc2md/env_config），共享 .env 解析与单入口 CLI 模式，服务于同一工具箱生态但业务目的不同。
 kk_module_id: 10773769-62f3-48ec-9de5-365e3ad28691
 kk_ordinal: 2
 kk_cards:

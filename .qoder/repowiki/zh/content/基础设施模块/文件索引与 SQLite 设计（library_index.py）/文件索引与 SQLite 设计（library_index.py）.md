@@ -3,19 +3,24 @@
 <cite>
 **本文档引用的文件**
 - [library_index.py](file://library_index.py)
+- [env_config.py](file://env_config.py)
 </cite>
 
 ## 目录
 1. [简介](#简介)
-2. [项目结构](#项目结构)
-3. [核心组件](#核心组件)
-4. [架构总览](#架构总览)
-5. [详细组件分析](#详细组件分析)
-6. [依赖关系分析](#依赖关系分析)
-7. [性能考量](#性能考量)
-8. [故障排查指南](#故障排查指南)
-9. [结论](#结论)
-10. [附录](#附录)
+2. [配置层：全局常量与设计意图](#配置层全局常量与设计意图)
+3. [数据模型层：IndexedFileRecord](#数据模型层indexedfilerecord)
+4. [文本标准化工具](#文本标准化工具)
+5. [SQLite Schema 与索引场景](#sqlite-schema-与索引场景)
+6. [增量索引算法 generate_file_index](#增量索引算法-generate_file_index)
+7. [查询入口与 SQL](#查询入口与-sql)
+8. [Hash 计算与懒填充](#hash-计算与懒填充)
+9. [对比判定 files_share_content](#对比判定-files_share_content)
+10. [依赖关系分析](#依赖关系分析)
+11. [性能考量](#性能考量)
+12. [故障排查指南](#故障排查指南)
+13. [结论](#结论)
+14. [附录](#附录)
 
 ## 简介
 
@@ -31,88 +36,20 @@
 
 [本节为概念性介绍，不直接分析具体源码行，故不提供 "Section sources"]
 
-## 项目结构
-
-本模块是一个纯 Python 单文件模块，无子包依赖。其对外暴露的关键符号如下：
-
-| 类别 | 名称 | 类型 | 用途 |
-| --- | --- | --- | --- |
-| 常量 | `INDEX_DB_FILENAME` | `str` | 索引数据库文件名 `_file_index.sqlite3` |
-| 常量 | `SUPPORTED_EBOOK_EXTENSIONS` | `tuple[str, ...]` | 支持的电子书后缀白名单 |
-| 常量 | `EXTENSION_PRIORITY` | `dict[str, int]` | 后缀到优先级的映射 |
-| 常量 | `SKIP_DIRS` | `set[str]` | 跳过目录白名单 |
-| 常量 | `QUICK_HASH_CHUNK_SIZE` | `int` | quick/full hash 的分片字节数 |
-| 数据类 | `IndexedFileRecord` | `dataclass(frozen=True)` | 单条索引记录 |
-| 工具函数 | `normalize_text` | `function` | 文本标准化 |
-| 工具函数 | `normalize_extension` | `function` | 扩展名标准化 |
-| 工具函数 | `build_book_key` | `function` | 生成 book_key |
-| 路径工具 | `get_index_db_path` | `function` | 解析索引库路径 |
-| 判定工具 | `is_valid_index_target` | `function` | 校验某 path 是否可作为索引目标 |
-| 建表 | `ensure_index_schema` | `function` | 确保 files 表及三个索引存在 |
-| 索引写入 | `generate_file_index` | `function` | 增量重建索引（入口） |
-| 结果转换 | `_record_from_row` | `function` | row → IndexedFileRecord |
-| 读取入口 | `load_index_records` | `function` | 加载全部索引记录 |
-| 前缀匹配 | `query_best_prefix_match` | `function` | stem_norm 前缀匹配 |
-| 精确匹配 | `query_best_exact_book_match` | `function` | book_key 精确匹配 |
-| Hash 计算 | `calculate_quick_hash` | `function` | 快速 hash（首尾块） |
-| Hash 计算 | `calculate_full_hash` | `function` | 完整流式 hash |
-| Hash 懒填充 | `ensure_hashes_for_paths` | `function` | 按需计算并回填 hash |
-| 判重 | `files_share_content` | `function` | 三层短路比较 |
-
-```mermaid
-graph TB
-    subgraph "调用方"
-        WF["local_ebooks_workflow<br/>duplicat finder 等"]
-    end
-
-    subgraph "library_index.py"
-        CFG["常量层<br/>INDEX_DB_FILENAME / SUPPORTED_EBOOK_EXTENSIONS<br/>EXTENSION_PRIORITY / SKIP_DIRS / QUICK_HASH_CHUNK_SIZE"]
-        MODEL["数据模型层<br/>IndexedFileRecord"]
-        SCHEMA["SQLite Schema<br/>ensure_index_schema"]
-        INDEX["索引写入<br/>generate_file_index"]
-        QUERY["查询入口<br/>load_index_records<br/>query_best_prefix_match<br/>query_best_exact_book_match"]
-        HASH["Hash 计算<br/>calculate_quick_hash<br/>calculate_full_hash<br/>ensure_hashes_for_paths"]
-        COMPARE["对比判定<br/>files_share_content"]
-    end
-
-    subgraph "存储"
-        DB["_file_index.sqlite3<br/>files 表 + 3 个索引"]
-    end
-
-    WF --> INDEX
-    WF --> QUERY
-    WF --> HASH
-    WF --> COMPARE
-    INDEX --> SCHEMA
-    QUERY --> SCHEMA
-    HASH --> SCHEMA
-    SCHEMA --> DB
-    INDEX --> DB
-```
-
-**图表来源**
-- [library_index.py:1-398](file://library_index.py#L1-L398)
-
-**Section sources**
-- [library_index.py:1-398](file://library_index.py#L1-L398)
-
-## 核心组件
-
-### 全局常量与设计意图
+## 配置层：全局常量与设计意图
 
 | 常量 | 值/形态 | 设计意图 | 扩展方式 |
 | --- | --- | --- | --- |
 | `INDEX_DB_FILENAME` | `"_file_index.sqlite3"` | 固定根目录下的隐藏索引库文件名，避免误入扫描范围（见 `is_valid_index_target` 中的同名排除） | 修改后需同步影响所有引用处 |
 | `SUPPORTED_EBOOK_EXTENSIONS` | `(".epub", ".pdf", ".txt", ".mobi", ".azw3")` | 定义可被纳入索引的电子书格式顺序 | 新增条目即自动获得更低优先级编号 |
-| `EXTENSION_PRIORITY` | `{ext: index for index, ext in enumerate(...)} \|>` | 枚举次序即优先级：`.epub`→0 最高，`.azw3`→4 最低；未识别扩展名回退为 `len(EXTENSION_PRIORITY)` | 无需手动维护，由元组推导自动生成 |
-| `SKIP_DIRS` | `{"System Volume Information", "$Recycle.Bin", ...}` | 跨平台系统/回收站/Program Files 等目录跳过，降低无用 IO 与权限错误 | 集合字面量，可直接增删 |
+| `EXTENSION_PRIORITY` | `{ext: index for index, ext in enumerate(SUPPORTED_EBOOK_EXTENSIONS)}` | 枚举次序即优先级：`.epub`→0 最高，`.azw3`→4 最低；未识别扩展名回退为 `len(EXTENSION_PRIORITY)` | 无需手动维护，由元组推导自动生成 |
+| `SKIP_DIRS` | `{"System Volume Information", "$Recycle.Bin", "$RECYCLE.BIN", "Config.Msi", "Recovery", "Documents and Settings", "PerfLogs", "Program Files", "Program Files (x86)", "Windows"}` | 跨平台系统/回收站/Program Files 等目录跳过，降低无用 IO 与权限错误 | 集合字面量，可直接增删 |
 | `QUICK_HASH_CHUNK_SIZE` | `64 * 1024` | hash 分片大小，兼顾速度与小文件的完整性；同时用作 `calculate_full_hash` 默认分片 | 调大提升大文件速度、调小提升小文件精度 |
 
 **Section sources**
-- [library_index.py:7-17](file://library_index.py#L7-L17)
-- [library_index.py:19-20](file://library_index.py#L19-L20)
+- [library_index.py:11-20](file://library_index.py#L11-L20)
 
-### 数据模型 `IndexedFileRecord`
+## 数据模型层：IndexedFileRecord
 
 `IndexedFileRecord` 使用 `@dataclass(frozen=True)` 定义，表示数据库中一行的不可变视图。
 
@@ -151,48 +88,13 @@ classDiagram
 ```
 
 **图表来源**
-- [library_index.py:19-30](file://library_index.py#L19-L30)
+- [library_index.py:21-30](file://library_index.py#L21-L30)
 
 **Section sources**
-- [library_index.py:19-30](file://library_index.py#L19-L30)
-- [library_index.py:202-215](file://library_index.py#L202-L215)
+- [library_index.py:21-30](file://library_index.py#L21-L30)
+- [library_index.py:218-232](file://library_index.py#L218-L232)
 
-## 架构总览
-
-下图展示索引从磁盘扫描到持久化、再到查询与判重的端到端流程。
-
-```mermaid
-flowchart TD
-    Start(["调用 generate_file_index"]) --> GetDB["get_index_db_path(root_dir)<br/>返回 root/_file_index.sqlite3"]
-    GetDB --> EnsureSchema["ensure_index_schema(conn)"]
-    EnsureSchema --> LoadExisting["读取 existing_files = {path:(mtime,size)}"]
-    LoadExisting --> DecideScans{"folders_to_update ?"}
-    DecideScans -->|否| ScanAll["扫描整个 root_path"]
-    DecideScans -->|是| ScanFolders["仅扫描 folders_to_update 各目录"]
-    ScanAll --> Walk["fast_walk 递归 scandir<br/>按 allowed_exts 过滤"]
-    ScanFolders --> Walk
-    Walk --> Branch{"path_str in existing_files ?"}
-    Branch -->|否| ToInsert["to_insert.append(...)"]
-    Branch -->|是| CompareMtimeSize{"mtime/size 有变化 ?"}
-    CompareMtimeSize -->|否| Skip["跳过"]
-    CompareMtimeSize -->|是| ToUpdate["to_update.append(...)"]
-    ToInsert --> BatchIO["executemany INSERT / UPDATE"]
-    ToUpdate --> BatchIO
-    Skip --> BatchIO
-    BatchIO --> DeleteStale["to_delete = existing - scanned<br/>DELETE WHERE path = ?"]
-    DeleteStale --> Commit["commit()"]
-    Commit --> ReturnDb(["返回 index_db_path"])
-```
-
-**图表来源**
-- [library_index.py:88-237](file://library_index.py#L88-L237)
-
-**Section sources**
-- [library_index.py:88-237](file://library_index.py#L88-L237)
-
-## 详细组件分析
-
-### 1. 文本标准化工具
+## 文本标准化工具
 
 `normalize_text(text)` 的实现逻辑为：先用正则 `re.sub(r"[^\u4e00-\u9fff\w]", "", text or "")` 剔除所有非汉字与非 word 字符（包括英文单词内部的 `-`、空格、`.`、`_`、`%`、`&` 等全部被删除），再调用 `lower()`。这使其适合作为前缀匹配的基准。
 
@@ -219,7 +121,7 @@ flowchart TD
 **Section sources**
 - [library_index.py:32-52](file://library_index.py#L32-L52)
 
-### 2. SQLite Schema 与索引场景
+## SQLite Schema 与索引场景
 
 `ensure_index_schema` 创建一张 `files` 表（`IF NOT EXISTS`）以及三个辅助索引（均 `IF NOT EXISTS`）。
 
@@ -245,12 +147,12 @@ flowchart TD
 | --- | --- | --- |
 | `idx_files_stem_lookup` | `ON files(stem_norm, ext_priority, size DESC, mtime DESC)` | `query_best_prefix_match` 的 `stem_norm LIKE ?` + `ext IN (?)` 排序 |
 | `idx_files_book_key` | `ON files(book_key)` | `query_best_exact_book_match` 的 `WHERE book_key = ?` |
-| `idx_files_size_hash` | `ON files(size, quick_hash, full_hash)` | `ensure_hashes_for_paths` 之外的未来判重查询（当前实际用 `path` 定位） |
+| `idx_files_size_hash` | `ON files(size, quick_hash, full_hash)` | future 判重查询（当前实际用 `path` 定位） |
 
 **Section sources**
-- [library_index.py:76-105](file://library_index.py#L76-L105)
+- [library_index.py:54-105](file://library_index.py#L54-L105)
 
-### 3. 增量索引算法 `generate_file_index`
+## 增量索引算法 generate_file_index
 
 该函数是模块的核心写入入口，签名如下：
 
@@ -263,8 +165,8 @@ generate_file_index(root_dir, folders_to_update=None, allowed_extensions=SUPPORT
 1. **解析路径与初始化 schema**：`get_index_db_path` 拼接 `root/_file_index.sqlite3`，随后 `ensure_index_schema` 建表建索引。
 2. **提取已有状态**：若传入 `folders_to_update`，对每个 folder 做 `SELECT path, mtime, size FROM files WHERE path = ? OR path LIKE ?`，参数为 `folder_prefix` 与 `folder_prefix + "\\%"`，结果存入 `existing_files[path] = (mtime, size)`；否则扫描整表。这一步形成「mtime+size 快照」，作为后续增量判断依据。
 3. **构建候选扫描根**：`candidate_roots` 初始为 `[root_path]`；若指定了 `folders_to_update`，则替换为各 `root_path / folder`。
-4. **`fast_walk` 递归扫描**：内部使用 `os.scandir`，对子目录检查 `entry.name not in SKIP_DIRS and not entry.name.startswith("$") and recursive` 决定是否递归；对文件按 `name.lower().endswith(allowed_exts_lower)` 过滤，跳过 `_file_index.sqlite3` 本身。收集到 `scanned_paths`，并通过 `stat()` 获取 `mtime`、`size`。
-5. **分支决定 INSERT 或 UPDATE**：若 `path_str in existing_files` 且 mtime/size 任一变化，则追加到 `to_update` 并补全 `(name, stem, stem_norm, ext, ext_priority, book_key, size, mtime, path_str)` 九元组；否则追加到 `to_insert`，补全九元组 `path_str, name, stem, stem_norm, ext, ext_priority, book_key, size, mtime`。**注意两处列顺序不同**：INSERT 以 `path` 开头，UPDATE 以 `path` 结尾。
+4. **`fast_walk` 递归扫描**：内部使用 `os.scandir`，对子目录检查 `entry.name not in SKIP_DIRS and not entry.name.startswith("$") and recursive` 决定是否递归；对文件按 `name.lower().endswith(allowed_exts_lower)` 过滤，跳过 `_file_index.sqlite3` 本身。收集到 `scanned_paths`，并通过 `stat()` 获取 `mtime`、`size`。**注意 `to_insert` 九元组的列顺序以 `path` 开头**，与 INSERT 语句中显式列列表 `INSERT INTO files(path, name, stem, stem_norm, ext, ext_priority, book_key, size, mtime)` 一致。
+5. **分支决定 INSERT 或 UPDATE**：若 `path_str in existing_files` 且 mtime/size 任一变化，则追加到 `to_update`，补全 `(name, stem, stem_norm, ext, ext_priority, book_key, size, mtime, path_str)` 九元组；否则追加到 `to_insert`。**UPDATE 语句显式为每列赋值并把 `quick_hash=NULL, full_hash=NULL` 一并重置**，确保修改过的文件在下一次增量重建时不再走 old quick/full hash 分支。
 6. **清理失效项**：`to_delete = [(p,) for p in existing_files if p not in scanned_paths]`，用 `DELETE FROM files WHERE path = ?` 批量删除。
 7. **批量写入与提交**：`executemany` 依次处理 delete/insert/update，最后 `conn.commit()`。
 
@@ -272,7 +174,7 @@ generate_file_index(root_dir, folders_to_update=None, allowed_extensions=SUPPORT
 
 当指定某个子目录时，SQL 使用 `LIKE folder_prefix + "\\%"` 进行前缀匹配。由于 `folder_prefix` 是已 resolve 的绝对路径，形如 `/a/b/c`，`LIKE '/a/b/c%'` 可以匹配该目录内的所有子路径。
 
-但**根目录无法被这样匹配**——因为 LIKE 需要 `%` 通配符才能匹配任意后缀，而根目录本身没有 `%`。代码中通过 `path = ? OR path LIKE ?` 双条件兜底，但若只传根路径且不做 LIKE 展开，则仍依赖等值命中；此外 `path_str` 在 Windows 上可能混用反斜杠，`LIKE '\%'` 的转义行为也依赖于数据库驱动实现，这是潜在的兼容注意点。
+但**根目录无法被这样匹配**——因为 LIKE 需要 `%` 通配符才能匹配任意后缀，而根目录本身没有 `%`。代码中通过 `path = ? OR path LIKE ?` 双条件兜底，但若只传根目录且不做 LIKE 展开，则仍依赖等值命中；此外 `path_str` 在 Windows 上可能混用反斜杠，`LIKE '\%'` 的转义行为也依赖于数据库驱动实现，这是潜在的兼容注意点。
 
 ```mermaid
 flowchart TD
@@ -281,7 +183,7 @@ flowchart TD
     W --> P{"path_str in existing_files?"}
     P -->|否| I["to_insert.append(九元组)"]
     P -->|是| C{"mtime!=old or size!=old?"}
-    C -->|是| U["to_update.append(九元组)"]
+    C -->|是| U["to_update.append(九元组)\n同时 reset quick_hash=full_hash=NULL"]
     C -->|否| X["忽略"]
     I --> B["批量写入"]
     U --> B
@@ -292,12 +194,12 @@ flowchart TD
 ```
 
 **图表来源**
-- [library_index.py:88-237](file://library_index.py#L88-L237)
+- [library_index.py:107-237](file://library_index.py#L107-L237)
 
 **Section sources**
-- [library_index.py:88-237](file://library_index.py#L88-L237)
+- [library_index.py:107-237](file://library_index.py#L107-L237)
 
-### 4. 查询入口与 SQL
+## 查询入口与 SQL
 
 **`load_index_records(root_dir, allowed_extensions=None)`**
 
@@ -338,12 +240,12 @@ sequenceDiagram
 ```
 
 **图表来源**
-- [library_index.py:218-310](file://library_index.py#L218-L310)
+- [library_index.py:234-320](file://library_index.py#L234-L320)
 
 **Section sources**
-- [library_index.py:218-310](file://library_index.py#L218-L310)
+- [library_index.py:234-320](file://library_index.py#L234-L320)
 
-### 5. Hash 计算
+## Hash 计算与懒填充
 
 `calculate_quick_hash(file_path, chunk_size=QUICK_HASH_CHUNK_SIZE)`：
 
@@ -398,12 +300,12 @@ flowchart TD
 ```
 
 **图表来源**
-- [library_index.py:312-358](file://library_index.py#L312-L358)
+- [library_index.py:322-358](file://library_index.py#L322-L358)
 
 **Section sources**
-- [library_index.py:312-358](file://library_index.py#L312-L358)
+- [library_index.py:322-358](file://library_index.py#L322-L358)
 
-### 6. 对比判定 `files_share_content`
+## 对比判定 files_share_content
 
 三层短路流程，逐步收紧判等条件：
 
@@ -478,9 +380,6 @@ graph LR
 **图表来源**
 - [library_index.py:1-398](file://library_index.py#L1-L398)
 
-**Section sources**
-- [library_index.py:1-398](file://library_index.py#L1-L398)
-
 ## 性能考量
 
 - **索引层避免重复读取**：`generate_file_index` 通过 `existing_files` 快照只在 mtime 或 size 变化时才触发 UPDATE，大幅减少写入。
@@ -489,8 +388,7 @@ graph LR
 - **quick hash 短路与 lazy fill**：`ensure_hashes_for_paths` 只在真正缺失时才计算，且 full hash 可完全跳过。
 - **查询层利用索引**：`stem_norm LIKE` + `ext IN` + 多列 `ORDER BY` 可命中 `idx_files_stem_lookup`；`book_key` 精确匹配命中 `idx_files_book_key`。
 - **潜在瓶颈**：`LIKE '%...'` 前缀查询虽然可用前缀索引，但排序阶段仍需物化结果再取 top-1，数据量大时会有一定压力；`load_index_records` 若无 `allowed_extensions` 会全表扫描并逐条构造 `Path` 对象。
-
-[本节为通用指导，不涉及具体源码行分析，故不提供 "Section sources"]
+- **Windows 路径兼容性**：`folders_to_update` 的 LIKE 前缀匹配使用 `"\\"` 转义，在 Windows 上需留意路径分隔符差异。
 
 ## 故障排查指南
 
@@ -530,11 +428,10 @@ graph LR
 - 通过 `EXTENSION_PRIORITY` 元组自动生成优先级，扩展只需改一处；
 - 通过 `normalize_text` / `normalize_extension` 将模糊命名收敛为标准表示；
 - 通过 `quick hash → full hash` 的双层短路，在准确性与性能之间取得平衡；
-- 通过 COALESCE 的懒填充策略，避免重复 IO。
+- 通过 COALESCE 的懒填充策略，避免重复 IO；
+- 增量 UPDATE 时对 `quick_hash` / `full_hash` 显式置 `NULL`，防止旧值干扰下次增量判定。
 
-同时需要注意其对 Windows 路径分隔符、根目录 LIKE 匹配边界、以及 `files` 表结构演进的历史包袱。
-
-[本节为总结性内容，不直接分析具体源码行，故不提供 "Section sources"]
+与下载并发能力相互独立：下载相关逻辑集中在 `zlibrary_download_store.py`（`downloads.sqlite3` 存储）与 `web_api.py` 之中，本模块专注本地文件索引。需注意其对 Windows 路径分隔符、根目录 LIKE 匹配边界、以及 `files` 表结构演进的历史包袱。
 
 ## 附录
 
@@ -579,4 +476,4 @@ ON files(size, quick_hash, full_hash);
 ```
 
 **Section sources**
-- [library_index.py:76-105](file://library_index.py#L76-L105)
+- [library_index.py:54-105](file://library_index.py#L54-L105)

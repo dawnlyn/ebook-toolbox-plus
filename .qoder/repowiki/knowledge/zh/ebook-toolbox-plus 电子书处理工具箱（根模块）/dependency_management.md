@@ -1,104 +1,77 @@
-## 总体情况
+## 整体结论
 
-本仓库由两层技术栈组成，各自使用不同的依赖声明方式：
+本仓库为「脚本库 + Web API + React 前端」混合形态，依赖管理分为两条互不相干的链路。本轮对 `frontend/src/AccountBar.tsx` 与 `frontend/src/App.css` 的改动聚焦于登录成功后的提示分支（依据 `payload.remix_userkey_present` 显示「已存到本地/这次存不住」）、按钮左侧的 `.login-state` 文本标签及其 ok/off 圆角边框样式；未新增任何前端依赖，`frontend/package.json`、`package-lock.json`、`pnpm-lock.yaml` 均未变动。
 
-- **Python 层**：根目录下散落约 20 个 `.py` 脚本与工作流文件（`Zlibrary.py`、`web_api.py`、`web_server.py`、`library_index.py`、`local_ebooks_workflow.py`、`download_from_zlibrary_booklist.py`、`env_config.py`、`zlibrary_runtime.py`、`zlibrary_async*.py` 等），通过相对导入互相引用；顶层 **没有** `requirements.txt`、`pyproject.toml`、`setup.py`、`setup.cfg` 或 `Pipfile`。第三方依赖未集中声明，也没有 lockfile。
-- **前端层**：`frontend/` 子项目是独立的 Node 应用，使用 npm（`package.json` + `package-lock.json` + `pnpm-lock.yaml`），构建器为 Vite，语言为 TypeScript。
+- **根级 Python 层**：不声明任何依赖清单，运行时直接 import 已安装到环境的第三方库。
+- **frontend/ 子项目**：独立的 Node 应用，用 npm（`package.json`）声明依赖，并同时提交 `package-lock.json` 与 `pnpm-lock.yaml` 两份锁文件；`node_modules` 被 `.gitignore` 忽略。
+- **tests/**：纯 unittest，不引入任何第三方测试包。
 
-## Python 层现状
+## 关键文件
 
-### 第三方依赖来源
+| 文件 | 角色 |
+| --- | --- |
+| `frontend/package.json` | 前端唯一依赖来源，`"private": true`, `"type": "module"` |
+| `frontend/package-lock.json` | npm 安装的完整解析树锁 |
+| `frontend/pnpm-lock.yaml` | pnpm 安装的完整解析树锁 |
+| `frontend/.gitignore` | 忽略 `node_modules` |
+| `README.md` | 顶层 pip install 流程的对外文档 |
+| `zlibrary_async.py` | 定义 `SESSION_FILE = Path(...)/output/zlib_session.json`，`login()` 持久化 `remix_userid`/`remix_userkey`，`restore_session()` 重启灌回并校验，`logout()` 清理，`close()` 保留 |
+| `web_api.py` | GET `/api/zlib/session` 返回 `{logged_in, profile}` 供前端挂载时无感恢复 |
+| `frontend/src/AccountBar.tsx` | 挂载时用 `queueMicrotask` 静默请求 `/api/zlib/session`，`payload.logged_in` 时回填登录态并加载配额；`login()` 分支以 `payload.remix_userkey_present` 区分「身份已存到本地」/「这次登录态存不住」提示；以 `login-state ok/off` 文本渲染左侧登录状态标签，`title` 附带凭据来源说明 |
+| `frontend/src/App.css` | 含全局变量、glass-panel、表单以及 `.login-state` / `.login-state.ok` / `.login-state.off` 三类登录态样式规则（基础圆角边框 + 内边距 + 浅色字体，ok 叠加绿色主题色，off 叠加灰色主题色） |
+| `frontend/src/api.ts` | 定义 `LocalCheckItem`（`key` + 可选 `id`/`ref`）、`QueueItem.book_id`/`title`、`authorNames` 等契约 |
+| `zlibrary_async_const.py` | 文件名规则常量：`NAME_TAIL` 正则匹配「标题(作者)」尾缀，`shorten_title` 仅对标题 base 截断至 `MAX_TITLE_CHARS=64`，`shorten_author(limit=MAX_AUTHOR_CHARS=32)` 独立截断作者括号部分，`book_filename` 从名字尾提取作者后用 `(stem, author)` 拼名 |
 
-Python 代码主要使用三类外部库，均通过 `import` 直接引入，没有集中清单：
+## Python 层依赖策略
 
-| 模块 | 使用位置 | 用途 |
-|---|---|---|
-| `curl_cffi`（`curl_cffi.requests.AsyncSession`） | `Zlibrary.py`、`download_from_zlibrary_booklist.py` | 以 Chrome 浏览器 TLS 指纹发起 HTTP 请求 |
-| `beautifulsoup4`、`lxml` | Z-Library 页面解析相关脚本 | HTML 文档解析 |
-| `selenium` | `download_from_zlibrary_booklist.py::_render_page_sync` | 驱动 headless Chrome 渲染书单页 DOM |
-| `fastapi`、`uvicorn`、`pydantic` | `web_api.py`、`web_server.py` | Web API 与 WebSocket 服务端 |
-| `pyperclip` | `collect_local_ebooks.py`、`download_from_zlibrary_booklist.py` | 系统剪贴板读取 |
-| `send2trash` | `remove_duplicates_on_report.py` | 调用系统回收站移动重复文件 |
-| `docx2txt`、`ebooklib` | `doc2md.py`、`rename_epub_with_catalog.py` | doc/docx/ePub 处理 |
-| `pywin32` | Windows 平台工具脚本 | Windows 特定能力 |
-| `sqlite3`、`hashlib`、`pathlib` 等 | `library_index.py` 及多个脚本 | Python 标准库，无需安装 |
+根目录不存在 `requirements.txt`、`requirements*.txt`、`pyproject.toml`、`setup.py`、`setup.cfg`、`Pipfile`、`Poetry.lock`、`uv.lock` 等任一依赖声明或 lockfile 文件。脚本通过相对导入互相引用并 import 第三方包（如 `requests`、`zlibrary_*`、`curl_cffi`、`fastapi`），版本由调用方运行环境决定。
 
-**内部模块组织**：根目录下的 `zlibrary_download_manager`、`zlibrary_async`、`zlibrary_async_const`、`zlibrary_async_dom`、`zlibrary_transport`、`zlibrary_diamwall` 等以「脚本即包」的相对导入形式被其他脚本引用，不经过 pip 注册，属于既有约定。
+受此影响的约定（基于现有实现推导出的行为模式）：
+- 新增 Python 三方包时只需 `pip install` 后在代码中 import 即可，但需要手动同步更新 `README.md` 的安装说明——该文档是唯一的对外安装入口。
+- `.env` 中的环境变量（`ZLIBRARY_EMAIL/PASSWORD/REMIX_USERID/REMIX_USERKEY/PROXIES/DOMAIN/DOWNLOAD_DIR/DOWNLOAD_CONCURRENCY`）通过 `load_zlibrary_env` 读取为固定 dict，未知键静默丢弃，作为配置注入而非依赖解析。
+- 会话凭据走 `output/zlib_session.json` 文件路径常量 `SESSION_FILE = Path(__file__).resolve().parent / "output" / "zlib_session.json"`，属于运行期状态而非依赖配置；`login()` 以 `json.dumps(pairs, ensure_ascii=False, indent=2)` 写入，`OSError` 被吞掉以保证登录成功优先；`logout()` 删除该文件，`close()` 不做操作。
+- 入队作者补全使用 `DownloadManager._author_cache: (stamp, domain, index, ok)` + `AUTHOR_CACHE_SECONDS = 900.0` / `AUTHOR_RETRY_SECONDS = 120.0`，全部缓存在进程内存，不引入持久化文件或额外依赖。
 
-### README.md 中的依赖登记
+## 前端层依赖策略
 
-`README.md` 的「快速开始」章节是唯一面向用户的官方依赖列表，包含如下安装命令与环境变量配置：
+`frontend/package.json` 是本项目前端的**唯一权威依赖来源**：
+- 运行时仅两个生产依赖 `react`（`^19.2.4`）与 `react-dom`（`^19.2.4`）；其余均为 devDependencies（Vite 8、TypeScript ~6.0.2、ESLint 9 生态、`@vitejs/plugin-react`、`typescript-eslint`、`globals`、`eslint-plugin-react-*`）。
+- scripts 暴露 `dev/build/lint/preview` 四命令。
+- 未引入任何额外 runtime dependency；本轮新增的登录提示逻辑仅通过已有 `zlibRequest` 复用既有网络栈，`package.json` 未被修改。
 
-```bash
-pip install curl_cffi beautifulsoup4 lxml fastapi uvicorn pyperclip selenium docx2txt ebooklib send2trash pywin32
-```
+锁文件方面，同时存在 `frontend/package-lock.json` 与 `frontend/pnpm-lock.yaml`，均由 git 追踪。`node_modules` 被 `.gitignore` 忽略。这意味着同一份源码可由 npm 或 pnpm 安装器解析，两者的锁定树共同被纳入版本控制。
 
-环境变量段记录了以下字段（`.env.example` → `.env`），现已扩展第 7 项下载并发配置：
+## 测试依赖约束
 
-| 字段 | 环境变量键 | 类型 | 默认值 | 说明 |
-|---|---|---|---|---|
-| `email` | `ZLIBRARY_EMAIL` | `str` | `""` | Z-Library 邮箱 |
-| `password` | `ZLIBRARY_PASSWORD` | `str` | `""` | 密码 |
-| `remix_userid` | `ZLIBRARY_REMIX_USERID` | `str` | `""` | Remix 用户 ID |
-| `remix_userkey` | `ZLIBRARY_REMIX_USERKEY` | `str` | `""` | Remix 用户密钥 |
-| `proxies` | `ZLIBRARY_PROXIES` | `list[str]` | `[]` | 逗号分隔的代理 URL 列表（逐项 strip 去空白，支持 http:// 与 socks5://，留空直连） |
-| `domain` | `ZLIBRARY_DOMAIN` | `str` | `z-library.sk` | z-library.sk / z-lib.sk / 1lib.sk，默认 z-library.sk |
-| `download_dir` | `ZLIBRARY_DOWNLOAD_DIR` | `str` | `""` | 下载落盘目录；值经 `replace("\\", "/")` 统一后传给 `ZlibClient.resolve_download_dir` |
-| `download_concurrency` | `ZLIBRARY_DOWNLOAD_CONCURRENCY` | `int` | `5` | 并行下载数，经 `clamp_concurrency` 钳制到 [1, 100] 区间 |
-
-### 版本锁定情况
-
-- **Python**：**无任何 lockfile 或版本锁定文件**。运行环境完全依赖宿主 Python 解释器及其 pip 全局状态，不同机器上安装的 `curl_cffi`、`fastapi`、`requests` 等版本可能不同，从而可能影响行为。
-- **前端**：`frontend/package.json` 中大部分依赖使用较宽泛的 `^` 范围（如 `react` `^19.2.4`、`vite` `^8.0.4`、`typescript` `~6.0.2`），而 `frontend/package-lock.json` 记录了确定性的锁版本。因此只有前端的构建产物在相同 Node 环境下可复现。
-
-## 前端层依赖管理
-
-`frontend/package.json` 是关键依赖入口，内容要点：
-
-- `type: "module"`，`private: true`。
-- 运行时依赖仅两个：`react`、`react-dom`。
-- 开发依赖包括 `@eslint/js`、`@types/node`、`@types/react*`、`@vitejs/plugin-react`、`eslint`、`eslint-plugin-react-hooks`、`eslint-plugin-react-refresh`、`globals`、`typescript`、`typescript-eslint`、`vite`。
-- Scripts 提供 `dev` (`vite`)、`build` (`tsc -b && vite build`)、`lint`、`preview`}。
-- `frontend/.gitignore` 忽略 `node_modules`，符合 npm 惯例。
-
-Vite + ESLint + TypeScript 的组合全部在 `devDependencies` 中，生产构建只产出静态资源。
-
-### 前端新增组件与路由
-
-本次迭代新增三个前端页面与对应依赖点：
-
-- **`DownloadsPage.tsx`**：拉取 `/api/zlib/downloads`，展示编号/状态/文件名/路径/进度/时间，使用 `progressPercent`/`formatBytes`/`formatStamp`/`STATUS_LABELS` 从 `api.ts` 导出计算显示值；首次进入与每次切回本页都重新读取，当后端返回 `running > 0` 时按 `POLL_MS = 1000ms` 轮询，空闲后停止定时器（依靠刷新按钮）。`clearDownloads()` 清理已完成条目后再次 load() 刷新。
-- **`SettingsPage.tsx`**：GET `/api/settings` 加载 `ServerConfig`（含 `email`/`password`/`remix_userid`/`remix_userkey`/`domain`/`download_dir`/`download_concurrency`），POST 写回 `zlibrary_email/password/remix_userid/remix_userkey/download_dir/download_concurrency`；并发输入走前端校验 `CONMIN=1`、`CONMAX=100`，再 `Math.trunc(number)` 提交。
-- **`App.tsx`**：注册 `downloads`/`settings` 两个导航项，路由通过 switch 映射到 `DownloadsPage` 和 `SettingsPage`；`downloads` 与 `profile`/`settings` 等主导航页均接受 `active={pane.key === active}` 作为活跃性标志，首页面凭此主动 load 而非后台轮询。`changeDomain` 同时写入 localStorage，避免切换站点时重复请求登录信息。
-- **`useDownloadedTokens.ts`**：改为仅按 `logged` 触发一次（内部用 `started.current` 记录已启动，`useEffect` 的 `deps` 仅为 `[logged]`），避免切换站点时重复调用 `/api/zlib/history`；`reload` 显式暴露以便组件手动刷新。
-- **`api.ts`**：新增 `DownloadRecord`/`DownloadList extends ZlibEnvelope`/`QueueItem` 接口；新增 `bookKey(book)`（从 `/book/<token>/` 抽 10 位 token）、`formatSize(extension, size)`；下载相关辅助函数 `progressPercent(record)`（done/reused 返回 100）、`formatBytes(value)`、`formatStamp(raw)`；`status_labels` 映射为 `STATUS_LABELS`。
-
-### 前端新增组件不会改变运行时依赖集合
-
-上述新组件全部只 import `react`（`useState`/`useEffect`/`useCallback`/`useRef`）以及同仓库的 `./api` 与兄弟组件，因此 `frontend/package.json` 的运行时依赖集合仍保持 `{"react":"^19.2.4","react-dom":"^19.2.4"}`，开发依赖保持不变。
-
-## 私有源 / 代理配置
-
-当前仓库中没有发现 PyPI 私有源（如 `pip.conf`、`.netrc`、`PIP_TRUSTED_HOST`、GOPRIVATE 之类的等价物）相关配置，也没有私有 registry 设置。
-
-Z-Library 的网络访问可通过两种途径间接控制代理与域名：
-- **`.env` 方式**：`env_config.load_zlibrary_env` 解析 `ZLIBRARY_PROXIES`（逗号分割转为 `list[str]`）、`ZLIBRARY_DOMAIN`（字符串）、新增的 `ZLIBRARY_DOWNLOAD_DIR`（转义为 POSIX 路径）与 `ZLIBRARY_DOWNLOAD_CONCURRENCY`（钳制到 [1, 100]），供下游消费；`get_zlib_client_for_state` 会取 `proxies or None` 传给 `ZlibClient`，`download_dir` 则由 `download` / `download/directory` 端点显式传给 `ZlibClient.resolve_download_dir`。
-- **域名分流**：`domain` 查询参数经 `normalize_domain` 归一后作为 `.sk` / `1lib.sk` 分流依据，同时 `DEFAULT_DOMAIN = "1lib.sk"` 作为最后兜底默认域；下载入口的 host 必须来自 `DOMAIN_CHOICES` 白名单。
+`tests/` 全部使用标准库 `unittest`（`test_book_filename.py`、`test_local_ebooks_workflow.py`、`test_small_tool_entrypoints.py`、`test_env_config.py`、`test_zlibrary_download_manager.py`、`test_zlibrary_async.py` 等），没有 `pytest`、`mock` 以外的其他第三方测试框架（`unittest.mock` 为标准库模块）。被测模块本身作为直接 import 的目标进入测试进程。
 
 ## 关键约束与约定
 
-1. **Python 依赖未在仓库中登记**——不存在 `requirements*.txt`、`pyproject.toml`、`setup.py`、`setup.cfg`、`Pipfile` 或任何 lockfile。新增 Python 第三方包只需 `pip install` 后直接 `import` 即可运行，这是当前实现事实上的规则，但会损害可复现性。`README.md` 是唯一的对外声明的安装入口，需要随实现改动同步更新。
-2. **前端依赖必须经 npm 安装**——所有依赖通过 `frontend/package.json` 声明并生成 `package-lock.json`（以及 `pnpm-lock.yaml`），`node_modules` 被 git ignore。新增前端依赖应遵循 `npm i <pkg>` → `frontend/package.json` 变更的方式；新组件不应额外添加 runtime dependency，现有组件均只依赖 `react` 与本仓库内的 `./api`。
-3. **脚本间共享代码以同目录相对导入形式组织**——形成一种隐式的「脚本即包」约定，但没有包元数据；新增的 `zlibrary_download_manager`、`zlibrary_async`、`zlibrary_async_const`、`zlibrary_async_dom`、`zlibrary_transport`、`zlibrary_diamwall` 同样属于此类，无需额外 manifest。
-4. **网络配置倾向通过 .env 注入**——`ZLIBRARY_EMAIL/PASSWORD/REMIX_USERID/REMIX_USERKEY/PROXIES/DOMAIN/DOWNLOAD_DIR/DOWNLOAD_CONCURRENCY` 全部经由 `load_zlibrary_env` 读取为固定 dict，未知键静默丢弃；缺失文件也安全返回默认值。`POST /api/settings` 会按行写回 `.env`，因此 UI 设置的变更会持久化到同一文件。
-5. **依赖更新流程**：Python 工具走 pip + 宿主环境，前端工具走 `npm ci`/`npm install` + `package-lock.json`，两者之间没有统一的刷新脚本。
-6. **Web 端点权限采用白名单策略**——只有 `EAPI_READ_ONLY` 中显式列出的方法才暴露给前端，写入类方法不在此表中，因而不可从 API 触发。
-7. **错误响应必须走 ZLIB_ERROR_STATUS**——`zlib_failure` 依据 `code` 映射 401/400/409/502/504/500；未知 code 统一降级为 500。
-8. **下载任务为入队 + 轮询语义**——`POST /api/zlib/download` 立即返回任务 id，实际执行交给 `DownloadManager`（由 lifespan 初始化，受 `limit=download_concurrency` 控制）；`GET /api/zlib/downloads` 返回记录/运行数/并发上限/下载目录，`POST /api/zlib/downloads/clear` 仅清空已完成条目；旧同步 batch 端点（50 条上限 + 专用超时）已被删除。
-9. **下载列表页仅在活动状态时轮询**——`DownloadsPage` 以 `POLL_MS=1000` 间隔轮询，当 `running` 变为 0 时清除定时器；切换到非 active tab 时也不会残留计时器。（`useEffect` 回调中通过 `alive` 标志确保卸载后不再操作）。
-10. **设置页对并发做前端前置校验**——`Number.isFinite` 检查加 `CONMIN=1`、`CONMAX=100` 范围校验，再通过 `Math.trunc` 提交；后端侧仍有 `clamp_concurrency` 的 `[1,100]` 钳制，两者共同保证有效范围。
-11. **`useDownloadedTokens` 只按 `logged` 触发一次**——用 `useRef` 的 `started.current` 标记，避免切站重复调 `/api/zlib/history`；`reload` 显式暴露供外部按需刷新。
-12. **`App.tsx` 的新页面通过 `active` 标志决定自身加载时机**——`DownloadsPage`/`ProfilePage`/`SettingsPage` 都不主动后台轮询，而是由父级传入 `active={pane.key === active}` 表明当前可见，减少不必要的请求。
-13. **`api.ts` 是前端对外 API 契约的唯一入口**——`API_BASE`、`WS_BASE`、`ZLIB_DOMAINS`、`ZlibDomain`、`Book`、`ZlibEnvelope`、`StoredParam/saveParam` 前缀 `param_zlib_`、`bookKey`、`formatBytes`、`formatStamp`、`DownloadRecord`/`DownloadList`/`progressPercent` 等均集中定义，各页面组件仅消费这些导出，不得各自维护同名常量。
-14. **下载入口强制白名单**——POST `/api/zlib/download` 的 `link` 必须经 `resolve_download_target` 校验：URL 形式要求 host ∈ `DOMAIN_CHOICES` 且 path 以 `/dl/` 起头；裸 token 形式禁止出现 `/`、`\` 或 `..`。
-15. **凭据不得原样返回前端**——`redact_secrets` 对 `remix_userkey`、`password` 替换为 `***`，下游 handler 返回的 payload 必须先经过该函数。
+1. **Python 依赖未在仓库中登记**——不存在 `requirements*.txt`、`pyproject.toml`、`setup.py`、`setup.cfg`、`Pipfile` 或任何 Python lockfile；新增 Python 三方包通过 pip 安装后再 import，并由 `README.md` 承载对外安装说明。
+2. **前端依赖必须经 npm 安装**——`frontend/package.json` 是唯一来源，生成 `package-lock.json`（另有 `pnpm-lock.yaml`），`node_modules` 被忽略。
+3. **脚本间共享代码以同目录相对导入形式组织**——形成隐式的「脚本即包」约定，没有包元数据。
+4. **网络与下载配置倾向通过 .env 注入**——`load_zlibrary_env` 读取为固定 dict，未知键静默丢弃。
+5. **Web 端点权限采用白名单策略**——只有 `EAPI_READ_ONLY` 中显式列出的方法才暴露给前端。
+6. **错误响应走 ZLIB_ERROR_STATUS**——`zlib_failure` 依据 `code` 映射 401/400/409/502/504/500，未知 code 降级为 500。
+7. **下载列表页仅在活动状态时轮询**——`DownloadsPage` 以 `POLL_MS=1000` 间隔轮询，`running` 变为 0 时清除定时器。
+8. **设置页对并发做前端前置校验**——`CONMIN=1`、`CONMAX=10`，`Number.isFinite` + 范围校验 + `Math.trunc` 提交；后端 `clamp_concurrency` 同样钳制到 `[1, 10]`。
+9. **`useDownloadedTokens` 只按 `logged` 触发一次**——`useEffect deps=[logged]`，内部用 `started` 标记防止重查，`reload` 暴露供外部刷新。
+10. **`App.tsx` 的新页面通过 `active` 标志决定加载时机**——各页面都不主动后台轮询。
+11. **`api.ts` 是前端对外 API 契约的唯一入口**——`API_BASE`、`WS_BASE`、`ZLIB_DOMAINS`、`ZlibDomain`、`Book`、`ZlibEnvelope`、前缀 `param_zlib_`、`formatBytes`、`formatStamp`、`DownloadRecord`/`DownloadList`/`progressPercent` 等均集中定义；当前 `LocalCheckItem` 为 `{ key, id?, ref? }` 形式，不再携带 title/authors。
+12. **下载入口强制白名单**——`link` 经 `resolve_download_target` 校验：host ∈ `DOMAIN_CHOICES` 且 path 以 `/dl/` 起头；裸 token 禁止出现 `/`、`\`、`..`。
+13. **凭据不得原样返回前端**——`redact_secrets` 对 `remix_userkey`、`password` 替换为 `***`。
+14. **失败重试语义**——`POST /api/zlib/downloads/retry` 先 `reset_records` 清除残留 `.part` 并重置状态与字节，再重新入队。
+15. **配额检查改为 60s 窗口缓存 + 本地扣减**——下载成功时才在缓存值上扣减，复用已有文件时不扣减。
+16. **`/api/zlib/local-downloads` 的双端点契约**——`GET` 仍返回 `tokens` 字段（兼容旧逻辑）；新增 `POST` 接收 `items: LocalCheckItem[]`，后端按标题 (作者) 匹配规则在下书目录里找文件并返回命中的 key 集合。
+17. **`clear_completed` 的语义契约**——`scope='completed'` 仅删除成功完成记录，运行中与失败的记录不受影响。
+18. **测试无需额外依赖包**——整个 `tests/` 目录仅使用 Python 标准库 `unittest`（含 `unittest.mock`）与被测模块自身。
+19. **新增脚本复用既有 Web 执行模型**——`azw3_to_image_epub.py` 在 `web_api.py` 中以 `id="azw3_to_image_epub"` 注册，CLI 接口 `--target-dir` (`nargs='+')` 与 `--recursive`，通过 ScriptRunner 按钮触发。
+20. **`zlibrary_transport.py` 的流式下载契约**——`CurlTransport.fetch_binary` 通过 `IDENTITY_HEADERS = {"Accept-Encoding": "identity"}` 与 `stream=True` 分块写出；DiamWall 挑战页在下载前先求解 discard，避免写入不完整体。
+21. **入队记录的数据库持久化扩展**——`enqueue()` 解析入队项的 `book_id`/`title` 写入 SQLite，并把全部作者数组经 `json.dumps(authors, ensure_ascii=False)` 存入 `authors` 列；`first_author` 仍用于文件名提取，新增 `all_authors()` 清洗并去重全部作者。
+22. **前端本地下载标记从 `{key,title,authors}` 演进为 `{key,id?,ref?}`**——`LocalCheckItem.key` 保持为书名，`id`/`ref` 为可空扩展字段，`DownloadsPage` 通过 `SHOW_FIX_NAMES = false` 隐藏修复按钮，所有消费端（`HomePage`、`BookDetailPage`、`BooklistDetailPage`、`HistoryPage`）一律传入 `entry.id`、`entry.ref`，由 `useLocalDownloads.ts` 与 `api.ts` 共同维护这一契约。
+23. **会话凭据本地缓存**——`ZlibClient.login()` 把 `remix_userid`/`remix_userkey` 写入 `output/zlib_session.json`；`restore_session()` 在客户端新建时尝试读回并 `adopt_cookies`，再用 GET EAPI_PROFILE_PATH 校验：有效则复用、`session_alive()` 返回 `False` 时调 `logout()` 删档、返回 `None`（网络故障）时清空 cookies 但**保留文件**，`logout()` 删档而 `close()` 保留。
+24. **`/api/zlib/session` 暴露登录态**——GET 路由直接返回 `{"logged_in": bool(client.logged_in), "profile": client.profile}`，由 `AccountBar.tsx` 挂载时在 `queueMicrotask` 中静默拉取一次，成功时回设 `onLoginState(true, profile)` 并加载配额。
+25. **入队按书号批量补齐作者**——`enqueue()` 先用 `_needs_author()` 判断是否至少有一条“有 `book_id` 或 `book_ref` 但无 authors”的条目，若是则一次性调 `downloaded_by_id(domain)` 拿到站点已下载书目并按数字书号及 `/book/<token>/` token 建索引；`downloaded_by_id()` 带 TTL：命中缓存且 `(domain, now-stamp) < AUTHOR_CACHE_SECONDS(=900s)` 直接返回，失败分支走更短的 `AUTHOR_RETRY_SECONDS(=120s)` 冷却，`_author_loading` 防并发重复请求；未命中留 `Unknown` 占位。
+26. **下载文件名取值与作者独立截断**——`zlibrary_async_const.py` 中 `NAME_TAIL` 正则匹配「标题 (作者)」尾缀；`shorten_title(limit=MAX_TITLE_CHARS=64)` 仅对去掉尾缀后的**标题 base** 截断，`shorten_author(limit=MAX_AUTHOR_CHARS=32)` 独立对作者括号内容截断；`book_filename()` 先截取作者括号、再处理标题 base 截断，最后拼装为 `"%s (%s)" % (stem, author or UNKNOWN_AUTHOR)`。因此长书名截成 `…` 时不会波及作者括号，也不会产生 `Ge…` 这类被截断的作者后被补回 `Unknown` 的情况；`strip_forbidden()` 负责过滤 Windows 非法字符并剔除控制字符与末尾空格句点，`first_author()` 从 `authors` 列表或名字尾尾缀二选一，多作者场景仍只取第一位用于文件名，`all_authors()`` 则保留全部去重结果用于入库。
+27. **测试用例随文件名语义同步演进**——`tests/test_book_filename.py` 新增 `shorten_author` 与 `...` 收尾断言覆盖 `MAX_AUTHOR_CHARS=32`；`tests/test_zlibrary_async.py` / `tests/test_zlibrary_download_manager.py` 增加同名不同书号复用判定、`_reuse_path`、`_pending` 等待门以及 `free_stem` 目录抢占竞态分支用例；原有 `strip_forbidden` / `shorten_title` / `NAME_TAIL` / `fix_names` / `local_matches` 等行为仍被覆盖，测试结构与技术栈（纯 unittest）保持不变。
+28. **AccountBar 登录态提示与样式契约**——`AccountBar.tsx` 的 `login()` 分支在 `payload.ok` 后以 `saved = Boolean(payload.remix_userkey_present)` 区分提示文案：`true` → 「登录成功，身份已存到本地，重启后端不用再登录」（`bad=false`），`false` → 「登录成功，但站点没返回 userkey，这次登录态存不住」（`bad=true`）；渲染区 `<span className={\`login-state ${logged ? 'ok' : 'off'}\`}>` 提供「已登录」/「未登录」文本，`title` 属性附带「身份来自上次保存的登录态，重启后端后自动恢复」或「未登录：点「登录」后身份会存到本地，重启不必再登」的说明文字；`App.css` 中 `.login-state` 定义基础圆角边框 + 内边距 + 浅色字体，`.login-state.ok` 叠加绿色主题色，`.login-state.off` 叠加灰色主题色，三者构成登录状态的前端可见标识。

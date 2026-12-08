@@ -5,10 +5,10 @@
     "progress_status": "completed",
     "wiki_present_status": "COMPLETED",
     "recovery_checkpoint": "wiki_generation_completed",
-    "last_commit_id": "db921f8fe3f53d90b645a2fb5f926b2d5819cf39",
-    "last_commit_update": "2026-12-05T23:54:03Z",
-    "gmt_create": "2026-12-05T23:54:03Z",
-    "gmt_modified": "2026-12-05T23:54:03Z",
+    "last_commit_id": "dab9281cfa139b264fa1263cb124c9f34ba1116b",
+    "last_commit_update": "2026-12-07T11:52:23Z",
+    "gmt_create": "2026-12-07T11:52:23Z",
+    "gmt_modified": "2026-12-07T11:52:23Z",
     "extend_info": "{\"language\":\"zh\",\"active\":true,\"branch\":\"qoder\"}"
   },
   "wiki_catalogs": [
@@ -19,9 +19,9 @@
       "description": "web-frontend-test-panel",
       "prompt": "",
       "progress_status": "completed",
-      "dependent_files": "frontend/src/api.ts,frontend/src/ZlibApiTester.tsx,frontend/src/App.tsx,frontend/src/ScriptRunner.tsx,frontend/src/SettingsPanel.tsx,web_api.py,frontend/src/AccountBar.tsx,frontend/src/BookDetailPage.tsx,frontend/src/BooklistDetailPage.tsx,frontend/src/BooklistsPage.tsx,frontend/src/HistoryPage.tsx,frontend/src/HomePage.tsx,frontend/src/PlaceholderPage.tsx,frontend/src/ToolsPage.tsx,frontend/src/DownloadBar.tsx,frontend/src/useDownloadedTokens.ts,frontend/src/useSelection.ts,frontend/src/DownloadsPage.tsx,frontend/src/SettingsPage.tsx,tests/test_zlibrary_download_manager.py,zlibrary_download_store.py,zlibrary_transport.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "dependent_files": "frontend/src/api.ts,frontend/src/ZlibApiTester.tsx,frontend/src/App.tsx,frontend/src/ScriptRunner.tsx,frontend/src/SettingsPanel.tsx,web_api.py,frontend/src/AccountBar.tsx,frontend/src/BookDetailPage.tsx,frontend/src/BooklistDetailPage.tsx,frontend/src/BooklistsPage.tsx,frontend/src/HistoryPage.tsx,frontend/src/HomePage.tsx,frontend/src/PlaceholderPage.tsx,frontend/src/ToolsPage.tsx,frontend/src/DownloadBar.tsx,frontend/src/useDownloadedTokens.ts,frontend/src/useSelection.ts,frontend/src/DownloadsPage.tsx,frontend/src/SettingsPage.tsx,tests/test_zlibrary_download_manager.py,zlibrary_download_store.py,zlibrary_transport.py,frontend/src/App.css,frontend/src/useLocalDownloads.ts",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "4d0fb35b-48ba-4daf-a2ce-3e8c0cf9dcde",
       "layer_level": 2,
       "kk_dependent_files": [
@@ -46,7 +46,9 @@
         "frontend/src/SettingsPage.tsx",
         "tests/test_zlibrary_download_manager.py",
         "zlibrary_download_store.py",
-        "zlibrary_transport.py"
+        "zlibrary_transport.py",
+        "frontend/src/App.css",
+        "frontend/src/useLocalDownloads.ts"
       ]
     },
     {
@@ -57,8 +59,8 @@
       "prompt": "为 Ebook Toolbox Plus 创建「快速开始与项目概览」文档。内容需包括：项目的定位（面向个人电子书库整理的脚本集合 + FastAPI/React 可视化外壳）与核心价值主张；在 Windows 环境下的完整安装流程（pip install requests pyperclip selenium lxml docx2txt ebooklib send2trash pywin32、复制 .env.example 为 .env 并填写 ZLIBRARY_EMAIL/ZLIBRARY_PASSWORD 或 ZLIBRARY_REMIX_USERID/ZLIBRARY_REMIX_USERKEY）；通过 python web_server.py 启动 Web 控制台并自动弹出浏览器（http://127.0.0.1:8000）的首次使用步骤；可选命令行用法示例（collect_ebooks_with_booklists.py、download_ebooks_from_zlibrary.py、clean_booknames.py 等）；用 unittest discover -s tests 运行测试验证；说明《书名》清单的格式约定与剪贴板模式的限制；解释「不更新索引」「从剪贴板读取书单」两个关键开关的含义；列出常见初始问题（首次建立 _file_index.sqlite3 索引耗时较长、Z-Library 普通账号每天 10 本下载配额、缺少 pywin32/pyperclip 导致功能不可用）。术语必须与代码库一致，使用 book_key、stem_norm、remix userid/userkey 等真实命名。",
       "progress_status": "completed",
       "dependent_files": "README.md,.env.example,web_server.py,web_api.py,env_config.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "kk_dependent_files": [
         "README.md",
         ".env.example",
@@ -74,14 +76,24 @@
       "description": "download-manager",
       "prompt": "",
       "progress_status": "completed",
-      "dependent_files": "zlibrary_download_manager.py,web_api.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "dependent_files": "zlibrary_download_manager.py,web_api.py,frontend/src/DownloadsPage.tsx,tests/test_zlibrary_download_manager.py,tests/test_zlibrary_transport.py,frontend/src/SettingsPage.tsx,tests/test_env_config.py,zlibrary_transport.py,zlibrary_async.py,zlibrary_async_const.py,zlibrary_download_store.py,tests/test_book_filename.py",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "76238da3-dd6f-447e-a0ef-68abbfd77d47",
       "layer_level": 2,
       "kk_dependent_files": [
         "zlibrary_download_manager.py",
-        "web_api.py"
+        "web_api.py",
+        "frontend/src/DownloadsPage.tsx",
+        "tests/test_zlibrary_download_manager.py",
+        "tests/test_zlibrary_transport.py",
+        "frontend/src/SettingsPage.tsx",
+        "tests/test_env_config.py",
+        "zlibrary_transport.py",
+        "zlibrary_async.py",
+        "zlibrary_async_const.py",
+        "zlibrary_download_store.py",
+        "tests/test_book_filename.py"
       ]
     },
     {
@@ -92,8 +104,8 @@
       "prompt": "为 Ebook Toolbox Plus 的 Web 服务架构创建详细技术文档。第一部分：web_server.py 启动流程解析，包括 uvicorn.run(web_api.app) 调用、监听地址 127.0.0.1:8000 的配置、Timer 自动弹出浏览器（webbrowser.open）的逻辑以及进程信号处理。第二部分：web_api.py 的路由注册机制，包括 FastAPI app 实例化、静态资源挂载（frontend/dist）、@app.get('/api/settings') 与 @app.post('/api/settings')、@app.get('/api/scripts') 以及 WebSocket 端点 @app.websocket('/api/ws/run/{script_id}') 的顺序与生命周期。第三部分：Pydantic 模型 EnvConfigModel（字段 zlibrary_email、zlibrary_password、zlibrary_remix_userid、zlibrary_remix_userkey）在 POST /api/settings 中如何校验并反向回写 .env 文件的 ENV_FILE 对应行，说明 _parse_env_line 的行匹配与保留空白/注释语义。第四部分：run_script_websocket 的动态代码注入实现细节——如何通过 script_id 白名单判定、拼接 preamble（含 import 语句、sys.stdout/sys.stderr 重定向捕获）与根据 script_id 分支选择对应 workflow module 源码字符串、最终用 exec() 执行并逐行通过 ws.send_text 推送日志；需强调安全注意事项（script_id 白名单校验、避免任意代码执行、生产环境建议改为显式 CLI 模块 + subprocess 队列）。第五部分：依赖 env_config.load_zlibrary_env() 获取凭据、与 library_index、zlibrary_runtime、各 *_workflow.py 模块的协作关系。提供架构图（前端 → Uvicorn → FastAPI 路由 → dynamic_exec → workflow → 外部服务）与常见问题排查（端口冲突、WebSocket 跨域、脚本执行权限错误）。",
       "progress_status": "completed",
       "dependent_files": "web_server.py,web_api.py,env_config.py,frontend/src/api.ts,frontend/src/App.tsx,frontend/src/ScriptRunner.tsx,frontend/src/SettingsPanel.tsx,frontend/src/ZlibApiTester.tsx",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "4c950926-b520-4430-83fe-b6b3bc15ae6a",
       "layer_level": 1,
       "kk_dependent_files": [
@@ -115,8 +127,8 @@
       "prompt": "为 Ebook Toolbox Plus 的「数据结构与 SQLite Schema」创建数据模型文档，聚焦 library_index.py 中 `IndexedFileRecord` dataclass 与 `files` 表的映射关系。内容需包含：\n1. 全局常量与设计意图：`INDEX_DB_FILENAME = \"_file_index.sqlite3\"`、`SUPPORTED_EBOOK_EXTENSIONS = (\".epub\", \".pdf\", \".txt\", \".mobi\", \".azw3\")`、`EXTENSION_PRIORITY = {ext: index for ...}` 枚举序即优先级、`SKIP_DIRS` 跳过目录白名单（System Volume Information/$Recycle.Bin/Windows/Program Files 等）、`QUICK_HASH_CHUNK_SIZE = 64*1024` 的作用域；说明扩展新格式只需追加到 `SUPPORTED_EBOOK_EXTENSIONS` 一处。\n2. `IndexedFileRecord` 每个字段的语义与类型：`path`(Path)、`name`、`stem`、`stem_norm`、`ext`、`ext_priority`、`book_key`、`size`、`mtime`、可选的 `quick_hash` / `full_hash`，以及 `@dataclass(frozen=True)` 不可变设计对索引写入安全性的意义。\n3. 文本标准化工具链：`normalize_text(text)`（正则 `re.sub(r\"[^\\u4e00-\\u9fff\\w]\", \"\", text or \"\")` 后 `.lower()`，去除中文范围外的非标字符）、`normalize_extension(extension)`（补点前缀并小写）、`build_book_key(title, extension) → f\"{normalize_text(title)}|{normalize_extension(extension)}\"`，用边界输入示例（空 title、None、大小写混排）展示返回值形态；强调 `book_key` 是跨扩展名精确判等的键空间。\n4. `is_valid_index_target(path, allowed_extensions=None)` 的四道过滤门（文件存在性、DB 自身排除、$ 开头目录、extension 白名单）与 `get_index_db_path(root_dir)`。\n5. SQLite schema 全文：`CREATE TABLE IF NOT EXISTS files (...)` 字段清单、主键 path；三个 `CREATE INDEX IF NOT EXISTS` 语句及对应查询场景对照表——`idx_files_stem_lookup(stem_norm, ext_priority, size DESC, mtime DESC)` 服务于前缀匹配+格式择优、`idx_files_book_key(book_key)` 服务于精确书号查找、`idx_files_size_hash(size, quick_hash, full_hash)` 服务于三层快速短路判定；解释列顺序与索引匹配规则的关系。\n6. `_record_from_row(row)` 元组→dataclass 构造器的反序列化规则，以及 `ensure_index_schema(conn)` 幂等建表。\n7. 附：ER 图（以文字表格描述 entity fields + keys）、完整 SQL DDL 清单、常见问题「为什么新增文件却查不到？」「为什么同名不同后缀两条记录？」。\n要求面向初学者逐字段解释业务含义，同时为进阶开发者提供索引设计与扩展方式的技术细节。",
       "progress_status": "completed",
       "dependent_files": "library_index.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "f47fb5e8-02ba-4e16-8532-bf24a1461feb",
       "layer_level": 2,
       "kk_dependent_files": [
@@ -131,8 +143,8 @@
       "prompt": "为「本地电子书搜索与整理」功能创建详细文档。内容需覆盖：\n1. 入口脚本 `collect_local_ebooks.py` 的 CLI 参数解析（--list-file、--search-dir、--output-dir、--clipboard 等）及其默认值与校验逻辑，给出真实调用示例。\n2. `local_ebooks_workflow.resolve_output_dir` 的单本/多本/剪贴板三种分支输出目录决策规则与命名生成方式；`extract_previously_copied_books` 如何通过已复制条目判断避免重复拷贝；`classify_list_file` 如何区分 TXT/MD/剪贴板来源并提取书名。\n3. 清单提取机制：从 TXT/MD 中按 `《书名》` 中文方括号匹配，以及剪贴板模式下的直接读取；`check_file_list_update(search_dir)` 的检查条件与 `generate_file_list(search_dir)` 的建列表过程；skip_index_update 优化开关的意义。\n4. 格式优先级匹配：`SUPPORTED_EBOOK_EXTENSIONS` 与 `EXTENSION_PRIORITY` 字典的统一排序语义（epub > pdf > txt > mobi > azw3），说明新增扩展名只需修改一处配置；`normalize_text` / `book_key` 用于忽略标点差异的模糊匹配。\n5. SQLite 索引命中判断流程与 `IndexedFileRecord` 字段含义（path、stem_norm、ext_priority、size、quick_hash、full_hash）。\n6. 常见失败原因：清单未使用 `《书名》` 导致零结果、索引未刷新导致的“查不到书”、盘符路径不可访问、文件名含系统非法字符。给出排查建议与实际输出样例。",
       "progress_status": "completed",
       "dependent_files": "collect_local_ebooks.py,local_ebooks_workflow.py,library_index.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "f01a99dd-0afa-42bd-bf3e-c3c994eb60a8",
       "layer_level": 1,
       "kk_dependent_files": [
@@ -148,9 +160,9 @@
       "description": "zlibrary-async-client",
       "prompt": "",
       "progress_status": "completed",
-      "dependent_files": "zlibrary_async_const.py,zlibrary_transport.py,zlibrary_diamwall.py,zlibrary_async_dom.py,zlibrary_async.py,tests/test_zlibrary_async.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "dependent_files": "zlibrary_async_const.py,zlibrary_transport.py,zlibrary_diamwall.py,zlibrary_async_dom.py,zlibrary_async.py,tests/test_zlibrary_async.py,tests/test_zlibrary_async_dom.py,web_api.py",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "b7af6fbf-bf28-4b55-9764-9f313b5c33cd",
       "layer_level": 2,
       "kk_dependent_files": [
@@ -159,7 +171,9 @@
         "zlibrary_diamwall.py",
         "zlibrary_async_dom.py",
         "zlibrary_async.py",
-        "tests/test_zlibrary_async.py"
+        "tests/test_zlibrary_async.py",
+        "tests/test_zlibrary_async_dom.py",
+        "web_api.py"
       ]
     },
     {
@@ -170,8 +184,8 @@
       "prompt": "为 Ebook Toolbox Plus 的「配置系统」创建技术文档，聚焦 env_config.py 的实现。内容需包含：\n1. 文件级常量与环境：`ENV_FILE = Path(__file__).resolve().parent / \".env\"` 的推导逻辑与默认位置。\n2. `_parse_env_line(line)` 逐行解析实现细节：跳过空行与 `#` 注释行、剥离 `export ` 前缀、按首个 `=` 拆分键值对、自动去除首尾空白、支持单引号/双引号包裹值的去引号规则（`value[0] == value[-1] and value[0] in {'\"', \"'\"}`）。\n3. `load_zlibrary_env(env_path=None) -> dict[str, str]` 统一键名映射：把大写 `ZLIBRARY_EMAIL` → `email`、`ZLIBRARY_PASSWORD` → `password`、`ZLIBRARY_REMIX_USERID` → `remix_userid`、`ZLIBRARY_REMIX_USERKEY` → `remix_userkey`，缺失时返回空字符串默认值；文件不存在时直接返回带空值的完整字典而非抛异常。\n4. 依赖方说明：`web_api.py` 中的 Pydantic `EnvConfigModel(zlibrary_email, zlibrary_password, zlibrary_remix_userid, zlibrary_remix_userkey)` 如何把后端模型字段写回 `.env` 对应行；`zlibrary_runtime.load_zlibrary_auth` 如何使用该返回值进行凭据推断。\n5. 安全约定：`.env` 不纳入版本控制、仅存账号凭据、明文存储的风险提示。\n6. 提供命令行与代码示例：手动编辑 `.env` 后调用 `load_zlibrary_env()` 打印结果；在 `web_server.py` 启动前后读取配置的行为差异。\n7. 常见问题排查：拼写错误键名被静默忽略、`export ZLIBRARY_EMAIL=\"xxx\"` 与 `ZLIBRARY_EMAIL=xxx` 两种写法都能识别、`.env` 编码必须是 UTF-8。\n使用与代码库一致的术语（env_path、key/value、remix userid/userkey），避免引入仓库中不存在的第三方 .env 解析库。",
       "progress_status": "completed",
       "dependent_files": "env_config.py,web_api.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "4050542b-5be3-41f4-8ae9-2e631c65b43b",
       "layer_level": 1,
       "kk_dependent_files": [
@@ -186,9 +200,9 @@
       "description": "api-reference",
       "prompt": "为 Ebook Toolbox Plus 的 Web API 创建完整的接口参考文档。第一组 RESTful 接口：GET /api/settings（无参数请求返回当前 .env 解析结果 JSON，用于 SettingsPanel 初始化渲染；POST /api/settings（请求体 EnvConfigModel JSON，响应成功回执；注意敏感字段处理与回写失败时的 422/内部错误形态），给出 curl 与 fetch 示例。第二组：GET /api/scripts（返回脚本 schema 数组，每项含 id/name/description/params，前端 ScriptRunner 据此动态渲染表单与 ? 帮助提示；给出典型返回结构示例）。第三组：WebSocket /api/ws/run/{script_id}，详述连接建立流程（client_id 唯一标识）、客户端发送消息协议 {\"params\": {...}}（由前端从表单序列化生成）、服务端回推事件类型与数据结构：stdout 日志行、stderr 错误行、completed 完成信号与 error 异常信息（Python 端抛出异常时的堆栈回传）；说明 stdout/stderr 如何在 run_script_websocket 中被重定向后逐行推送，以及断线重连策略。第四部分：前端侧集成方式——App.tsx 的状态管理（settings、scripts、activeScript、logLines）、SettingsPanel 的剪贴板集成（navigator.clipboard.readText/writeText）与表单双向绑定、ScriptRunner 的参数表单动态生成、? 按钮帮助弹窗、实时日志渲染；Vite proxy 配置（/api 转发到 127.0.0.1:8000）与静态资源代理；npm scripts（dev/build/lint/preview）与 ESLint 规则要点。最后给出常见使用模式（本地搜书、Z-Library 补全、重复文件检测）的前端到端请求链路示意、错误处理清单（网络超时、脚本执行报错、配额不足）与调试技巧（浏览器 Network/WebSocket 面板、服务端 stdout 输出）。",
       "progress_status": "completed",
-      "dependent_files": "web_api.py,frontend/package.json,frontend/vite.config.ts,frontend/src/App.tsx,frontend/src/SettingsPanel.tsx,frontend/src/ScriptRunner.tsx,Zlibrary.py,frontend/src/api.ts,frontend/src/DownloadBar.tsx",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "dependent_files": "web_api.py,frontend/package.json,frontend/vite.config.ts,frontend/src/App.tsx,frontend/src/SettingsPanel.tsx,frontend/src/ScriptRunner.tsx,Zlibrary.py,frontend/src/api.ts,frontend/src/DownloadBar.tsx,frontend/src/DownloadsPage.tsx",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "4c950926-b520-4430-83fe-b6b3bc15ae6a",
       "layer_level": 1,
       "order": 1,
@@ -201,7 +215,31 @@
         "frontend/src/ScriptRunner.tsx",
         "Zlibrary.py",
         "frontend/src/api.ts",
-        "frontend/src/DownloadBar.tsx"
+        "frontend/src/DownloadBar.tsx",
+        "frontend/src/DownloadsPage.tsx"
+      ]
+    },
+    {
+      "id": "6c79dde1-079f-4072-a417-67755318993f",
+      "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
+      "name": "文件名格式化工具函数（book_filename / strip_forbidden / shorten_title）",
+      "description": "filename-convention",
+      "prompt": "",
+      "progress_status": "completed",
+      "dependent_files": "zlibrary_async_const.py,tests/test_book_filename.py,zlibrary_download_manager.py,frontend/src/DownloadsPage.tsx,zlibrary_download_store.py,tests/test_azw3_to_image_epub.py,tests/test_zlibrary_download_manager.py",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
+      "parent_id": "76238da3-dd6f-447e-a0ef-68abbfd77d47",
+      "layer_level": 2,
+      "order": 1,
+      "kk_dependent_files": [
+        "zlibrary_async_const.py",
+        "tests/test_book_filename.py",
+        "zlibrary_download_manager.py",
+        "frontend/src/DownloadsPage.tsx",
+        "zlibrary_download_store.py",
+        "tests/test_azw3_to_image_epub.py",
+        "tests/test_zlibrary_download_manager.py"
       ]
     },
     {
@@ -212,8 +250,8 @@
       "prompt": "为 Ebook Toolbox Plus 创建「系统架构总览」文档。需要描述四层结构（前端 React/Vite → FastAPI Web API → 业务编排工作流模块 → 数据访问与外部服务），并给出组件关系图。说明入口脚本 + 共享工作流模块 + 测试 + 临时资产的组织方式，以及 web_server.py（Uvicorn 启动器 + 定时器弹窗）与 web_api.py（FastAPI app，挂载 /api/settings、/api/scripts、WebSocket /api/ws/run/{script_id}）的职责边界。阐述核心设计模式：策略/适配器（EXTENSION_PRIORITY、两种 Z-Library 登录策略）、模板方法/动态代码注入（run_script_websocket 依据 script_id 拼接源码 exec）、工厂模式（create_zlibrary_client 支持 client_factory 注入）、dataclass 驱动的结构体（IndexedFileRecord、FileInfoRecord、ZLibraryAuth、EnvConfigModel）、集中式 .env 配置。说明前后端数据通路（凭据流 POST /api/settings → load_zlibrary_env；脚本执行流 WebSocket params → temp_run_{id}.py exec；本地搜索流 check_file_list_update → extract_book_names → process_book_list → resolve_output_dir；Z-Library 流 load_zlibrary_auth → getProfile → create_zlibrary_client → search/downloadBook）。包含架构图与部署拓扑（单进程 Uvicorn + 浏览器弹窗）。",
       "progress_status": "completed",
       "dependent_files": "web_server.py,web_api.py,docs/project-structure.md,README.md",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "order": 1,
       "kk_dependent_files": [
         "web_server.py",
@@ -230,8 +268,8 @@
       "prompt": "为 Ebook Toolbox Plus 的「增量索引算法与查询 API」创建实现文档，聚焦 library_index.py 中的索引构建与查询入口。内容需包含：\n1. `generate_file_index(root_dir, folders_to_update=None, allowed_extensions=SUPPORTED_EBOOK_EXTENSIONS, recursive=True) -> Path` 完整流程四步：\n   - Step 1 提取现有快照：`existing_files` 字典 keyed by path，值为 `(mtime, size)` 元组；当 `folders_to_update` 非空时，使用 `SELECT path, mtime, size FROM files WHERE path = ? OR path LIKE ?` 配合 `(folder_prefix, folder_prefix + '\\\\%')` 做前缀匹配扫描，并解释根目录无法被 LIKE 匹配、需用显式 `path = ?` 兼容的原因。\n   - Step 2 fast_walk 递归扫描：`os.scandir` 下剪枝 SKIP_DIRS / $ 前缀、按 `allowed_exts_lower` 小写后缀裁剪、收集候选；统计 `scanned_paths` 用于后续差量对比；对已存在于 `existing_files` 的文件比较 mtime/size，变更则入 `to_update`（注意 UPDATE 列顺序 name,...,mtime,path_str），否则入 `to_insert`。\n   - Step 3 删除：`to_delete = [(p,) for p in existing_files if p not in scanned_paths]`，统一 `DELETE FROM files WHERE path = ?`。\n   - Step 4 批量执行：三组 `executemany` 分别 DELETE / INSERT 9列 / UPDATE 9列并把 quick_hash=NULL、full_hash=NULL 清空，最后 commit，返回 `index_db_path`。\n   - 说明 PermissionError/OSError 吞异常的设计取舍（鲁棒性 vs 静默丢失），以及允许跨盘符 root_dir 的路径解析。`recursive=False` 时的单层扫描行为。\n2. `load_index_records(root_dir, allowed_extensions=None) -> list[IndexedFileRecord]`：空 DB 快速返回 `[]`、动态 IN 占位符拼装 `WHERE ext IN (?,?)`、`ORDER BY path` 保证稳定顺序。\n3. `query_best_prefix_match(root_dir, title, allowed_extensions)`：前置归一化 `title_norm`，空值直接返回 None；SQL `WHERE stem_norm LIKE ? AND ext IN (?)`，`ORDER BY ext_priority ASC, size DESC, mtime DESC LIMIT 1` 的“优先高优先级扩展 → 大文件 → 新版本”策略，返回值是 `Path | None`。\n4. `query_best_exact_book_match(root_dir, title, extension)`：通过 `build_book_key(...)` 精确匹配，`ORDER BY size DESC, mtime DESC LIMIT 1`，说明为何不用 ext 参与排序（同一 book_key 已限定扩展）。所有查询入口均以 `ensure_index_schema(conn)` 兜底，避免独立调用时报表不存在错误。\n5. 给出每个函数调用的真实代码片段（含参数与返回值断言），以及性能提示：`load_index_records` 在大数据集上全量 SELECT 开销较大，应配合 `allowed_extensions` 缩小结果集。\n6. 常见问题：`folders_to_update` 传错路径导致全库重建、`LIKE '\\\\%'` 在 Linux/macOS 上的分隔符差异、索引过慢排查（先删 `_file_index.sqlite3` 重扫）。\n要求既给出概念流程图解（文字版流程图），也给出可复制的最小调用示例。",
       "progress_status": "completed",
       "dependent_files": "library_index.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "f47fb5e8-02ba-4e16-8532-bf24a1461feb",
       "layer_level": 2,
       "order": 1,
@@ -246,14 +284,18 @@
       "description": "file-index-sqlite",
       "prompt": "为 Ebook Toolbox Plus 的「文件索引与 SQLite 设计」创建数据模型文档，聚焦 library_index.py。内容需包含：\n1. 全局常量与优先级映射：`INDEX_DB_FILENAME = \"_file_index.sqlite3\"`、`SUPPORTED_EBOOK_EXTENSIONS = (.epub, .pdf, .txt, .mobi, .azw3)`、`EXTENSION_PRIORITY = {ext: index for ...}`、`SKIP_DIRS` 白名单、`QUICK_HASH_CHUNK_SIZE = 64*1024` 的设计意图与扩展方式。\n2. 核心 dataclass `IndexedFileRecord(path, name, stem, stem_norm, ext, ext_priority, book_key, size, mtime, quick_hash=None, full_hash=None)`，字段类型与业务含义逐一说明。\n3. 文本标准化工具：`normalize_text(text)`（`re.sub(r\"[^\\u4e00-\\u9fff\\w]\", \"\", text or \"\")` 后的 lower()）、`normalize_extension`、`build_book_key(title, extension)` 生成的 key 格式形如 `标题|后缀` 的作用与边界情况（空 title 返回 `\"\"|ext`）。\n4. SQLite schema：`files` 表结构（path PRIMARY KEY + name/stem/stem_norm/ext/ext_priority/book_key/size/mtime/quick_hash/full_hash）及三个索引 `idx_files_stem_lookup(stem_norm, ext_priority, size DESC, mtime DESC)`、`idx_files_book_key(book_key)`、`idx_files_size_hash(size, quick_hash, full_hash)` 的查询场景对照表。\n5. 增量索引算法 `generate_file_index`：先 load existing_files（mtime+size 快照），再 fast_walk 扫描候选目录，按 path_str in existing_files 分支决定 INSERT 或 UPDATE 列顺序，并记录 scanned_paths；说明 `folders_to_update` 用 LIKE `folder_prefix + '\\\\%'` 做前缀匹配的原因与根目录无法匹配的局限。\n6. 查询入口：`load_index_records`（按 allowed_extensions 过滤并按 path 排序）、`query_best_prefix_match`（`stem_norm LIKE ?` 前缀匹配，ORDER BY ext_priority ASC, size DESC, mtime DESC LIMIT 1）、`query_best_exact_book_match`（book_key 精确匹配）的 SQL 与返回值。\n7. Hash 计算：`calculate_quick_hash`（前 64KB + 末尾 chunk 拼接 file_size 字节串，blake2b digest_size=16）与 `calculate_full_hash`（全流式）的差异与性能权衡；`ensure_hashes_for_paths` 懒填充 + COALESCE 更新策略。\n8. 对比判定：`files_share_content(first_path, second_path)` 的三层短路流程（大小 → quick → full）。\n9. 附：files 表 ER 图（以文字表格描述）、SQL 建表语句清单、以及“索引损坏怎么办”（删除 _file_index.sqlite3 重建）、“跳过索引导致搜不到书”等常见问题。",
       "progress_status": "completed",
-      "dependent_files": "library_index.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "dependent_files": "library_index.py,zlibrary_download_store.py,tests/test_zlibrary_download_manager.py,zlibrary_download_manager.py,web_api.py",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "4050542b-5be3-41f4-8ae9-2e631c65b43b",
       "layer_level": 1,
       "order": 1,
       "kk_dependent_files": [
-        "library_index.py"
+        "library_index.py",
+        "zlibrary_download_store.py",
+        "tests/test_zlibrary_download_manager.py",
+        "zlibrary_download_manager.py",
+        "web_api.py"
       ]
     },
     {
@@ -264,8 +306,8 @@
       "prompt": "为「Z-Library 补全下载」能力创建详细文档。内容需覆盖：\n1. `download_ebooks_from_zlibrary.py` 的工作流程：读取 `处理结果.txt` 中的“未找到”项、自动搜索并批量 downloadBook、再次运行验证补齐率的用法；CLI 参数与目录约定。\n2. `download_from_zlibrary_booklist.py` 的 Z-Library 书单页面 URL 解析与逐个下载逻辑。\n3. `zlibrary_booklist_workflow.parse_booklist_html` 基于 lxml 解析 z-bookcard 节点、`safe_filename` 的脏字符清洗、`build_target_file_path` 的目标路径构建细节。\n4. 认证链路：`zlibrary_runtime.load_zlibrary_auth` 中 email→getProfile 推导 remix userid/key 的过程，以及 remix userid/remix_userkey 免密直连的差异说明；`create_zlibrary_client` 工厂注入 client_factory 以支持测试替换。\n5. `Zlibrary.py` 封装的 E-Api 方法（登录/搜索/profile/downloadBook 等）、cookie 与会话保持、`find_pending_result_files` 待处理结果发现机制。\n6. 配额概念（普通账号每天 10 本下载额度）及配额不足的报错处理；与 `library_index.normalize_text` 的前缀命中判断用于减少重复下载。\n7. 给出完整的命令行调用示例、错误码与常见失败原因（凭据过期、配额耗尽、网络超时、书单页反爬）。",
       "progress_status": "completed",
       "dependent_files": "download_ebooks_from_zlibrary.py,download_from_zlibrary_booklist.py,zlibrary_booklist_workflow.py,zlibrary_runtime.py,Zlibrary.py,Zlibrary_API_README.md",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "f01a99dd-0afa-42bd-bf3e-c3c994eb60a8",
       "layer_level": 1,
       "order": 1,
@@ -285,14 +327,16 @@
       "description": "integrated-workflow",
       "prompt": "为「一体化流程（先本地搜索、再对缺失项走 Z-Library 下载）」创建专章文档。内容需覆盖：\n1. `collect_ebooks_with_booklists.py` 的整体编排思路：先执行本地搜索产出中间结果，再对未命中的书名自动转入 Z-Library 补全下载的端到端链路；输入约定（书单目录、处理结果文件路径）与输出产物位置。\n2. 与 `collect_local_ebooks.py` 和 `download_ebooks_from_zlibrary.py` 的职责边界与复用关系，说明为何需要独立编排脚本而非直接拼接两条命令。\n3. CLI 参数说明、执行阶段划分、各阶段的返回状态与异常隔离策略（某阶段失败不影响后续阶段继续运行）。\n4. 典型使用场景与调用示例：从一份书单出发自动生成最终书库，以及二次执行时的幂等性表现。\n5. 常见问题：中间文件路径不一致导致衔接失败、第一阶段无结果时第二阶段的行为、配额限制与重试建议。",
       "progress_status": "completed",
-      "dependent_files": "collect_ebooks_with_booklists.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "dependent_files": "collect_ebooks_with_booklists.py,web_api.py,frontend/src/api.ts",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "f01a99dd-0afa-42bd-bf3e-c3c994eb60a8",
       "layer_level": 1,
       "order": 2,
       "kk_dependent_files": [
-        "collect_ebooks_with_booklists.py"
+        "collect_ebooks_with_booklists.py",
+        "web_api.py",
+        "frontend/src/api.ts"
       ]
     },
     {
@@ -303,8 +347,8 @@
       "prompt": "为 Ebook Toolbox Plus 的 Web 可视化控制台创建专题文档，涵盖后端服务、API 参考与前端组件三个层面。后端部分：web_server.py 的 Uvicorn 启动流程与自动浏览器弹窗逻辑；web_api.py 的路由注册、Pydantic EnvConfigModel 校验、get_scripts() 静态 schema 返回以及 run_script_websocket 中 preamble + exec 的动态代码注入机制（含安全注意事项，如 script_id 白名单校验）。API 参考部分：逐个记录 GET /api/settings（读取 .env）、POST /api/settings（接收 EnvConfigModel 并回写 ENV_FILE 对应行）、GET /api/scripts（返回 id/name/description/params）、WebSocket /api/ws/run/{script_id}（连接处理、message 协议 {params}、stdout/stderr 重定向推送日志、事件类型与错误形态）。前端部分：App.tsx 组合 SettingsPanel 与 ScriptRunner 的结构；SettingsPanel 的配置表单与剪贴板集成（Clipboard API）；ScriptRunner 的脚本卡片渲染、参数表单生成、? 帮助提示与实时日志展示；Vite 构建配置与 proxy/static 设置、ESLint 规则、npm scripts（dev/build/lint/preview）。提供前端启动（cd frontend && npm run dev）、生产构建（npm run build）命令与常见问题（端口冲突、WebSocket 跨域、剪贴板权限）。",
       "progress_status": "completed",
       "dependent_files": "web_server.py,web_api.py,frontend/src/App.tsx,frontend/src/SettingsPanel.tsx,frontend/src/ScriptRunner.tsx,frontend/vite.config.ts,frontend/package.json,frontend/src/api.ts",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "order": 2,
       "kk_dependent_files": [
         "web_server.py",
@@ -325,8 +369,8 @@
       "prompt": "为 Ebook Toolbox Plus 的「Z-Library 运行时与 API 封装」创建技术文档，聚焦 zlibrary_runtime.py 与 Zlibrary.py 的配合关系。内容需包含：\n1. `ZLibraryAuth(remix_userid, remix_userkey)` dataclass 字段语义与默认值；为何必须持有 remix token 而非 email/password。\n2. `load_zlibrary_auth(env_path=None, client_factory=Zlibrary) -> ZLibraryAuth` 的分支逻辑：若 `.env` 中有 email+password 则创建临时客户端调用 `getProfile()[\"user\"]` 推导 `id` 与 `remix_userkey`，否则直接使用 remix 凭据；说明 `client_factory` 注入机制如何用于测试替换为 Mock Zlibrary。\n3. `create_zlibrary_client(auth, client_factory=Zlibrary)` 参数校验（任一为空抛出 `ValueError(\"缺少必要的认证信息…\")`）与返回对象的会话保持（cookie）生命周期。\n4. `find_pending_result_files(root_dir, processed_files=None) -> list[Path]` 通过 `rglob(\"处理结果.txt\")` 递归发现待处理清单，并用 `processed_files` 集合做去重，配合批量处理的幂等性。\n5. `Zlibrary.py` 的对外方法族：登录/搜索 (`search`) /下载 (`downloadBook`) /个人信息 (`getProfile`) 等的参数签名、返回值结构与内部基于 `requests` 对 `https://1lib.sk/eapi/*` 端点的组装方式；cookie 与会话保持的实现细节（请求头携带 cookie、服务端写入新 cookie 的流程）。\n6. 与 `Zlibrary_API_README.md` 中 eapi 端点描述的对应关系表（方法名 → URL 模式 → 入参），以及普通账号每天 10 本下载配额的概念说明。\n7. 数据流向图：`.env` → `load_zlibrary_env` → `load_zlibrary_auth` → `create_zlibrary_client` → 各 workflow 模块，并以 Mermaid 呈现。\n8. 常见问题：认证失效（Cookie 过期需重新 getProfile 刷新）、配额不足报错、`remix_userkey` 缺失时报错路径定位、网络超时重试建议。",
       "progress_status": "completed",
       "dependent_files": "zlibrary_runtime.py,Zlibrary.py,Zlibrary_API_README.md,zlibrary_async_const.py,zlibrary_transport.py,zlibrary_diamwall.py,zlibrary_async_dom.py,zlibrary_async.py,web_api.py,env_config.py,tests/test_zlibrary_runtime.py,tests/test_env_config.py,tests/test_zlibrary_async.py,tests/test_zlibrary_transport.py,tests/test_zlibrary_async_dom.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "4050542b-5be3-41f4-8ae9-2e631c65b43b",
       "layer_level": 1,
       "order": 2,
@@ -356,8 +400,8 @@
       "prompt": "为 Ebook Toolbox Plus 的「Hash 计算与内容对比」创建实现文档，聚焦 library_index.py 中的哈希工具链与 `files_share_content` 三重短路判定。内容需包含：\n1. `calculate_quick_hash(file_path, chunk_size=QUICK_HASH_CHUNK_SIZE)`：先用 `str(file_size).encode('utf-8')` 作为种子，再读取头部 64KB、尾部 64KB（seek `max(file_size - chunk_size, 0)`）拼接输入，最终输出 blake2b 16 字节 hex 摘要。逐行解释为何要串入 file_size——使同名不同大小的文件永不撞 hash，以及 head+tail 采样对百万级大文件的性能价值。\n2. `calculate_full_hash(file_path, chunk_size=QUICK_HASH_CHUNK_SIZE)`：流式 `while chunk := file_handle.read(chunk_size)` 逐块更新，适用于最终一致性验证；强调它是 I/O 密集操作，应避免在热路径频繁调用。\n3. 两者差异对照表：I/O 次数（固定 2 次读 vs 全量 N 次读）、时间复杂度、碰撞概率、适用场景（快速粗筛 vs 精确确认）。\n4. `ensure_hashes_for_paths(root_dir, paths, include_full_hash) -> dict[Path, (quick_hash, full_hash_or_None)]`：懒填充 + COALESCE 更新策略——首次缺 quick_hash 则计算并回写；当 `include_full_hash=True` 时才计算 full_hash，并通过 `COALESCE(?, full_hash)` 保留已有完整摘要不被 NULL 覆盖；对数据库中不存在的 path 直接返回空字符串元组但不更新。说明返回值字典的 key 已被 `resolve()` 归一化。\n5. `files_share_content(first_path, second_path) -> bool` 三层短路全流程：文件存在性检查 → `stat().st_size` 相等判定 → quick_hash 对比 → full_hash 对比；任一失败立即短路返回 False。给出典型调用形式与注意事项（如 `first.stat()` 与 `calculate_quick_hash` 对同一文件重复 stat 的性能影响，可通过缓存优化）。\n6. 与重复文件检测模块 `find_duplicated_files.py` 的对接方式：`duplicate_finder_workflow.select_preferred_file` 如何依赖此能力筛选唯一副本。\n7. 常见问题：`blake2b` 版本兼容性（Python ≥3.6）、跨平台路径分隔导致的 quick_hash 不一致（因未 seed path 而天然一致，这是有意为之）、大文件内存压力（基于迭代器切块而非 read() 整文件）。",
       "progress_status": "completed",
       "dependent_files": "library_index.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "f47fb5e8-02ba-4e16-8532-bf24a1461feb",
       "layer_level": 2,
       "order": 2,
@@ -372,16 +416,19 @@
       "description": "workflow-modules",
       "prompt": "为 Ebook Toolbox Plus 的「工作流编排模块」创建技术文档，聚焦三份 workflow 文件的协作接口。内容需包含：\n1. local_ebooks_workflow.py：`SINGLE_BOOK_DIRNAME = \"单本好书\"` 常量；`resolve_output_dir(base_output_dir, list_path, book_names, from_clipboard, clipboard_dir_name=None)` 的三段式决策（单本→base/单本好书、剪贴板→list_path/clipboard_dir_name、多本→list_path.stem），缺参数抛 `ValueError` 的条件；`extract_previously_copied_books(result_content)` 对 `已找到并复制的文件：` 小节下 `- 《书名》` 行的正则式提取；`extract_existing_copied_section` 截取已有区块；`classify_list_file(file_path, processed_files, existing_dirs) -> \"processed\" | \"existing_dir\" | \"pending\"` 的三类分类语义。\n2. duplicate_finder_workflow.py：`FileInfoRecord(path, size, name)` 数据类；`generate_index_name(path)` 非法字符替换与超长路径回退 MD5；`select_preferred_file(files, include_path=None, exclude_path=None, shortest_path=True) -> Path` 的 include/exclude 过滤器与最短/最长路径选择器；`format_duplicate_report(root_dir, duplicates, generated_at=None) -> str` 输出以 `# 重复文件报告` 开头，保留文件 `- [ ]`、候选副本 `- [x]`，分组间以 `---` 分隔；`parse_checked_paths_from_report(report_content)` 反向解析勾选路径供清理脚本消费。\n3. zlibrary_booklist_workflow.py：`safe_filename` 非法字符替换与超长 UTF-8 字节长度截断（>240 时保留前 200 字符加 `...` 与末尾 10 字节）；`build_target_file_path(save_dir, file_stem, extension)` 规范化后缀再拼装；`parse_booklist_html(page_content, base_url=\"https://1lib.sk\") -> (booklist_title, books)` 使用 lxml 解析 `/html/head/title` 与 `//z-bookcard`，逐条收集 title/author/book_id/language/year/format/download_url，其中 download_url = base_url + element.get(\"download\")；`find_local_library_match(book, local_files_index)` 的三级命中策略——精确 key `(title, normalized_extension)` → 标准化文件名 fallback → 遍历 `__records__` 中同名前缀匹配取 max(size, mtime)。内部 `_get_text(element, xpath)` 容错返回空串。\n4. 三者与其他模块的集成点：local_ebooks_workflow 依赖 library_index.normalize_text 与 build_book_key；zlibrary_booklist_workflow 同样复用 normalize_text；duplicate_finder_workflow 的 report 被 remove_duplicates_on_report.py 消费。请以 ASCII 流程图展示数据流转。\n5. 常见问题：剪贴板模式缺少 clipboard_dir_name 报错、书单页 HTML 结构变化导致 parse 结果为空、本地匹配回退到 `__records__` 的前提条件、报告生成时间戳与中文目录名合法性。",
       "progress_status": "completed",
-      "dependent_files": "local_ebooks_workflow.py,duplicate_finder_workflow.py,zlibrary_booklist_workflow.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "dependent_files": "local_ebooks_workflow.py,duplicate_finder_workflow.py,zlibrary_booklist_workflow.py,web_api.py,zlibrary_download_manager.py,tests/test_zlibrary_download_manager.py",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "4050542b-5be3-41f4-8ae9-2e631c65b43b",
       "layer_level": 1,
       "order": 3,
       "kk_dependent_files": [
         "local_ebooks_workflow.py",
         "duplicate_finder_workflow.py",
-        "zlibrary_booklist_workflow.py"
+        "zlibrary_booklist_workflow.py",
+        "web_api.py",
+        "zlibrary_download_manager.py",
+        "tests/test_zlibrary_download_manager.py"
       ]
     },
     {
@@ -392,8 +439,8 @@
       "prompt": "为「重复文件检测与清理」创建详细文档。内容需覆盖：\n1. `find_duplicated_files.py` 的核心算法：三层判定——size 快速筛选 → quick hash → full hash 精判，解释每层的目的、性能权衡与适用场景。\n2. `duplicate_finder_workflow.generate_index_name` 生成的临时索引名称与存储位置；`select_preferred_file` 的首选文件选择策略，包括 include/exclude 过滤规则与最短路径优先原则。\n3. Markdown 报告渲染：每条重复组的呈现形式，`- [ ]` 与 `- [x]` 标记语义，以及如何人工勾选确认待删除项。\n4. `remove_duplicates_on_report.py` 的解析逻辑：扫描 Markdown 报告中已勾选行，将对应文件移入 Windows 回收站（依赖 send2trash/pywin32），以及回滚与误删风险提示。\n5. CLI 参数、返回值与典型调用示例；`FileInfoRecord` 数据结构说明。\n6. 常见失败原因与排障：大体积文件全哈希耗时过长、权限不足无法删除、磁盘空间不足、Markdown 格式不规范导致解析失败。给出优化建议（skip_index_update、合理设置 include/exclude）。",
       "progress_status": "completed",
       "dependent_files": "find_duplicated_files.py,duplicate_finder_workflow.py,remove_duplicates_on_report.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "f01a99dd-0afa-42bd-bf3e-c3c994eb60a8",
       "layer_level": 1,
       "order": 3,
@@ -410,14 +457,19 @@
       "description": "download-store",
       "prompt": "",
       "progress_status": "completed",
-      "dependent_files": "zlibrary_download_store.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "dependent_files": "zlibrary_download_store.py,frontend/src/HistoryPage.tsx,frontend/src/HomePage.tsx,frontend/src/BooklistDetailPage.tsx,frontend/src/BookDetailPage.tsx,frontend/src/DownloadBar.tsx",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "parent_id": "f47fb5e8-02ba-4e16-8532-bf24a1461feb",
       "layer_level": 2,
       "order": 3,
       "kk_dependent_files": [
-        "zlibrary_download_store.py"
+        "zlibrary_download_store.py",
+        "frontend/src/HistoryPage.tsx",
+        "frontend/src/HomePage.tsx",
+        "frontend/src/BooklistDetailPage.tsx",
+        "frontend/src/BookDetailPage.tsx",
+        "frontend/src/DownloadBar.tsx"
       ]
     },
     {
@@ -428,8 +480,8 @@
       "prompt": "为 Ebook Toolbox Plus 的核心业务流程创建综合文档，覆盖四大主能力及其编排。第一部分「本地电子书搜索与整理」：collect_local_ebooks.py 入口解析 CLI 参数；local_ebooks_workflow.resolve_output_dir 的单本/多本/剪贴板分支输出目录决策；extract_previously_copied_books 已复制条目跳过；classify_list_file 清单分类；SUPPORTED_EBOOK_EXTENSIONS 与 EXTENSION_PRIORITY 的 epub > pdf > txt > mobi > azw3 优先级匹配；check_file_list_update/search_dir 检查与 generate_file_list 建列表；SQLite 索引命中判断。第二部分「Z-Library 补全下载」：download_ebooks_from_zlibrary.py 读取处理结果.txt 中未找到项并批量下载；download_from_zlibrary_booklist.py 解析 Z-Library 书单页面 URL 并逐个下载；zlibrary_booklist_workflow.parse_booklist_html 的 lxml 解析 z-bookcard、safe_filename、build_target_file_path。第三部分「一体化流程」：collect_ebooks_with_booklists.py 先本地搜索再对缺失项走 Z-Library 下载。第四部分「重复文件处理」：find_duplicated_files.py 三层判定（size → quick hash → full hash）；duplicate_finder_workflow.generate_index_name、select_preferred_file 的首选文件选择（include/exclude 过滤 + 最短路径）；Markdown 报告渲染（- [ ]/- [x] 标记）；remove_duplicates_on_report.py 按勾选移入回收站（send2trash/pywin32）。每部分需给出实际命令行调用示例、参数含义、返回值与常见失败原因（配额不足、索引未刷新、文件名标点干扰）。",
       "progress_status": "completed",
       "dependent_files": "collect_local_ebooks.py,local_ebooks_workflow.py,download_ebooks_from_zlibrary.py,download_from_zlibrary_booklist.py,zlibrary_booklist_workflow.py,collect_ebooks_with_booklists.py,find_duplicated_files.py,duplicate_finder_workflow.py,remove_duplicates_on_report.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "order": 3,
       "kk_dependent_files": [
         "collect_local_ebooks.py",
@@ -450,9 +502,9 @@
       "description": "standalone-tools",
       "prompt": "为 Ebook Toolbox Plus 的独立小工具集创建专用文档。逐一说明四个工具：clean_booknames.py（清理电子书文件名中的 (Z-Library) 括号、数字尾缀等冗余信息，CLI 参数 --directory 与默认盘符解析）；rename_epub_with_catalog.py（为 EPUB 合集文件名补充一级目录信息，识别「全集」「套装」「作品集」关键词，读取 EPUB 一级目录并以 原文件名 [目录信息].epub 格式追加，过长时截断，双目标目录用法 rename_epub_with_catalog.py --target-dir \"J:\\zlibrary\" \"K:\\ebooks\"）；pull_md_images_to_local.py（将 Markdown 中远程图片下载到本地并改写链接，--md-file 参数）；doc2md.py（合并目录中 .doc/.docx 为单个 Markdown 文件，--input-dir 参数）。每个工具需说明用途、CLI 参数、输入输出格式、依赖（ebooklib/docx2txt）、使用示例与注意事项（编码、路径存在性、Windows 兼容性）。同时给出所有工具的命令速查表。",
       "progress_status": "completed",
-      "dependent_files": "clean_booknames.py,rename_epub_with_catalog.py,pull_md_images_to_local.py,doc2md.py,download_from_zlibrary_booklist.py,collect_ebooks_with_booklists.py,download_ebooks_from_zlibrary.py,zlibrary_runtime.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "dependent_files": "clean_booknames.py,rename_epub_with_catalog.py,pull_md_images_to_local.py,doc2md.py,download_from_zlibrary_booklist.py,collect_ebooks_with_booklists.py,download_ebooks_from_zlibrary.py,zlibrary_runtime.py,tests/test_fix_image_epub.py,web_api.py,README.md,azw3_to_image_epub.py,tests/test_azw3_to_image_epub.py,zlibrary_download_store.py,frontend/src/useLocalDownloads.ts,frontend/src/api.ts,frontend/src/BooklistDetailPage.tsx,frontend/src/HistoryPage.tsx,frontend/src/BookDetailPage.tsx,frontend/src/HomePage.tsx,frontend/src/CoverTile.tsx,frontend/src/DownloadsPage.tsx",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "order": 4,
       "kk_dependent_files": [
         "clean_booknames.py",
@@ -462,7 +514,21 @@
         "download_from_zlibrary_booklist.py",
         "collect_ebooks_with_booklists.py",
         "download_ebooks_from_zlibrary.py",
-        "zlibrary_runtime.py"
+        "zlibrary_runtime.py",
+        "tests/test_fix_image_epub.py",
+        "web_api.py",
+        "README.md",
+        "azw3_to_image_epub.py",
+        "tests/test_azw3_to_image_epub.py",
+        "zlibrary_download_store.py",
+        "frontend/src/useLocalDownloads.ts",
+        "frontend/src/api.ts",
+        "frontend/src/BooklistDetailPage.tsx",
+        "frontend/src/HistoryPage.tsx",
+        "frontend/src/BookDetailPage.tsx",
+        "frontend/src/HomePage.tsx",
+        "frontend/src/CoverTile.tsx",
+        "frontend/src/DownloadsPage.tsx"
       ]
     },
     {
@@ -473,8 +539,8 @@
       "prompt": "为 Ebook Toolbox Plus 的基础设施模块创建技术文档。第一部分「配置系统」：env_config.py 的 _parse_env_line（支持 export 前缀与引号包裹值）与 load_zlibrary_env 统一键名返回 {email, password, remix_userid, remix_userkey}，以及 EnvConfigModel 的 Pydantic 字段校验与安全默认值。第二部分「文件索引与 SQLite 设计」：library_index.py 的 IndexedFileRecord（path/name/stem/stem_norm/ext/ext_priority/book_key/size/mtime/quick_hash/full_hash）、files 表结构与三个索引（idx_files_stem_lookup、idx_files_book_key、idx_files_size_hash）、generate_file_index 增量索引算法与 skip_index_update 优化、normalize_text 书名标准化与扩展名优先级映射。第三部分「Z-Library 运行时模块」：zlibrary_runtime.py 的 ZLibraryAuth dataclass、load_zlibrary_auth 凭据加载（email→getProfile 推导 remix key）、create_zlibrary_client 工厂（支持 client_factory 注入用于测试替换）、find_pending_result_files 待处理结果发现。第四部分「工作流编排模块」：zlibrary_booklist_workflow.py 的 HTML 解析、标准化本地索引命中判断、下载目标路径拼装；duplicate_finder_workflow.py 的保留规则与报告渲染；local_ebooks_workflow.py 的输出目录决策与分类。第五部分「Z-Library API 封装」：Zlibrary.py 的登录/搜索/下载/profile 等方法封装，cookie 与会话保持，以及与 Zlibrary_API_README.md 中 eapi 端点（https://1lib.sk/eapi/*）的对应关系。需附数据流向图与常见问题（索引损坏、认证失效、Cookie 过期）。",
       "progress_status": "completed",
       "dependent_files": "env_config.py,library_index.py,zlibrary_runtime.py,zlibrary_booklist_workflow.py,duplicate_finder_workflow.py,local_ebooks_workflow.py,Zlibrary.py,Zlibrary_API_README.md",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "order": 5,
       "kk_dependent_files": [
         "env_config.py",
@@ -494,9 +560,9 @@
       "description": "testing-and-troubleshooting",
       "prompt": "为 Ebook Toolbox Plus 创建测试、排障与安全指南文档。测试部分：说明 pytest/unittest 覆盖范围——test_env_config.py（.env 账号字段读取）、test_local_ebooks_workflow.py（清单解析、输出目录决策、SQLite 索引搜索、同内容文件跳过）、test_zlibrary_booklist_workflow.py（书单 HTML 解析、标准化本地索引匹配、已下载跳过）、test_zlibrary_runtime.py（认证加载、客户端创建、待处理结果筛选）、test_duplicate_finder_workflow.py（选择策略、报告渲染、同内容识别）、test_small_tool_entrypoints.py（CLI 参数与默认路径解析）；给出运行命令 python -m unittest discover -s tests 及新增测试的规范（先补测试再改入口脚本）。排障部分：索引构建慢（首次扫描全量磁盘，使用 --skip-index-update 跳过）、Z-Library 配额不足（每天 10 本，建议 VIP）、权限问题（无读写权限导致无法写入目标目录）、依赖缺失（缺少 pywin32/pyperclip）、Python 版本与依赖兼容性问题、Windows 路径与编码问题。安全部分：重点说明 run_script_websocket 中 f-string 拼接 + exec 的动态代码注入风险，强调 script_id 白名单校验的必要性、凭据保护（仅存于 .env，避免硬编码）、禁用未知脚本执行的策略，以及 send2trash/pywin32 操作回收站的安全注意事项。",
       "progress_status": "completed",
-      "dependent_files": "tests/test_env_config.py,tests/test_local_ebooks_workflow.py,tests/test_zlibrary_booklist_workflow.py,tests/test_zlibrary_runtime.py,tests/test_duplicate_finder_workflow.py,tests/test_small_tool_entrypoints.py,zlibrary_download_manager.py,zlibrary_download_store.py,zlibrary_async_const.py",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z",
+      "dependent_files": "tests/test_env_config.py,tests/test_local_ebooks_workflow.py,tests/test_zlibrary_booklist_workflow.py,tests/test_zlibrary_runtime.py,tests/test_duplicate_finder_workflow.py,tests/test_small_tool_entrypoints.py,zlibrary_download_manager.py,zlibrary_download_store.py,zlibrary_async_const.py,frontend/src/api.ts,frontend/src/useLocalDownloads.ts,frontend/src/BookDetailPage.tsx,frontend/src/BooklistDetailPage.tsx,frontend/src/HomePage.tsx,frontend/src/DownloadsPage.tsx,tests/test_zlibrary_download_manager.py",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z",
       "order": 6,
       "kk_dependent_files": [
         "tests/test_env_config.py",
@@ -507,7 +573,14 @@
         "tests/test_small_tool_entrypoints.py",
         "zlibrary_download_manager.py",
         "zlibrary_download_store.py",
-        "zlibrary_async_const.py"
+        "zlibrary_async_const.py",
+        "frontend/src/api.ts",
+        "frontend/src/useLocalDownloads.ts",
+        "frontend/src/BookDetailPage.tsx",
+        "frontend/src/BooklistDetailPage.tsx",
+        "frontend/src/HomePage.tsx",
+        "frontend/src/DownloadsPage.tsx",
+        "tests/test_zlibrary_download_manager.py"
       ]
     }
   ],
@@ -521,8 +594,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "0bd1a273-8804-4b30-ae65-50a0beaef22e",
@@ -533,8 +606,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "187f8998-f5f5-4ba2-a0c2-da4d70cf2ec3",
@@ -545,8 +618,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "3d13d8a6-5434-4c8b-ab91-353dcc6157a7",
@@ -557,8 +630,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "5017b6d9-885b-42f4-8ca8-5cdc4088c15e",
@@ -569,8 +642,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "676d42b0-e630-43ca-8a98-7a7106d92ce5",
@@ -581,8 +654,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "ae3a26d0-1d38-4739-a94f-227fdc1a4df9",
@@ -593,8 +666,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "d17cb486-f697-43c4-9c48-a21f9c29ce98",
@@ -605,8 +678,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "4d0fb35b-48ba-4daf-a2ce-3e8c0cf9dcde",
@@ -617,8 +690,20 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
+    },
+    {
+      "id": "6c79dde1-079f-4072-a417-67755318993f",
+      "catalog_id": "6c79dde1-079f-4072-a417-67755318993f",
+      "title": "文件名格式化工具函数（book_filename / strip_forbidden / shorten_title）",
+      "description": "filename-convention",
+      "extend": "{}",
+      "progress_status": "completed",
+      "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
+      "reference_count": 0,
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "b3d44bc1-18d7-462c-9815-fa141aa31f69",
@@ -629,8 +714,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "c51a19cf-3d54-48fe-91f4-6551b49a7e1d",
@@ -641,8 +726,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "f47fb5e8-02ba-4e16-8532-bf24a1461feb",
@@ -653,8 +738,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "f844c6f7-5979-473b-b6ee-b395df8f4cfe",
@@ -665,8 +750,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "14f1118f-e10f-4cd3-96f8-cb7877609872",
@@ -677,8 +762,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "4c950926-b520-4430-83fe-b6b3bc15ae6a",
@@ -689,8 +774,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "b7af6fbf-bf28-4b55-9764-9f313b5c33cd",
@@ -701,8 +786,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "f6f9b62e-bf2e-4fa6-8dd3-b9cecf3275ea",
@@ -713,8 +798,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "76238da3-dd6f-447e-a0ef-68abbfd77d47",
@@ -725,8 +810,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "85dd9581-c336-4fa6-bf14-57fe4419c56e",
@@ -737,8 +822,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "d6764335-096d-462e-91ed-181fd18365b5",
@@ -749,8 +834,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "f01a99dd-0afa-42bd-bf3e-c3c994eb60a8",
@@ -761,8 +846,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "8d2a75e2-82db-411c-b6aa-278645f25c28",
@@ -773,8 +858,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "4050542b-5be3-41f4-8ae9-2e631c65b43b",
@@ -785,8 +870,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": "61313264-117e-461b-849b-811c089ce420",
@@ -797,8 +882,8 @@
       "progress_status": "completed",
       "repo_id": "56e3df60-0a14-c3ab-2a92-3cbd975241d8",
       "reference_count": 0,
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     }
   ],
   "knowledge_relations": [
@@ -809,8 +894,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": 2,
@@ -819,8 +904,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": 3,
@@ -829,8 +914,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": 4,
@@ -839,8 +924,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": 5,
@@ -849,8 +934,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": 6,
@@ -859,8 +944,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": 7,
@@ -869,8 +954,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": 8,
@@ -879,98 +964,108 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
       "id": 9,
+      "source_id": "76238da3-dd6f-447e-a0ef-68abbfd77d47",
+      "target_id": "6c79dde1-079f-4072-a417-67755318993f",
+      "source_type": "WIKI_ITEM",
+      "target_type": "WIKI_ITEM",
+      "relationship_type": "PARENT_CHILD",
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
+    },
+    {
+      "id": 10,
       "source_id": "f47fb5e8-02ba-4e16-8532-bf24a1461feb",
       "target_id": "c51a19cf-3d54-48fe-91f4-6551b49a7e1d",
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
-      "id": 10,
+      "id": 11,
       "source_id": "4050542b-5be3-41f4-8ae9-2e631c65b43b",
       "target_id": "f47fb5e8-02ba-4e16-8532-bf24a1461feb",
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
-      "id": 11,
+      "id": 12,
       "source_id": "f01a99dd-0afa-42bd-bf3e-c3c994eb60a8",
       "target_id": "f844c6f7-5979-473b-b6ee-b395df8f4cfe",
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
-      "id": 12,
+      "id": 13,
       "source_id": "f01a99dd-0afa-42bd-bf3e-c3c994eb60a8",
       "target_id": "14f1118f-e10f-4cd3-96f8-cb7877609872",
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
-      "id": 13,
+      "id": 14,
       "source_id": "4050542b-5be3-41f4-8ae9-2e631c65b43b",
       "target_id": "b7af6fbf-bf28-4b55-9764-9f313b5c33cd",
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
-      "id": 14,
+      "id": 15,
       "source_id": "f47fb5e8-02ba-4e16-8532-bf24a1461feb",
       "target_id": "f6f9b62e-bf2e-4fa6-8dd3-b9cecf3275ea",
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
-      "id": 15,
+      "id": 16,
       "source_id": "4050542b-5be3-41f4-8ae9-2e631c65b43b",
       "target_id": "76238da3-dd6f-447e-a0ef-68abbfd77d47",
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
-      "id": 16,
+      "id": 17,
       "source_id": "f01a99dd-0afa-42bd-bf3e-c3c994eb60a8",
       "target_id": "85dd9581-c336-4fa6-bf14-57fe4419c56e",
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     },
     {
-      "id": 17,
+      "id": 18,
       "source_id": "f47fb5e8-02ba-4e16-8532-bf24a1461feb",
       "target_id": "d6764335-096d-462e-91ed-181fd18365b5",
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-05T23:54:03Z",
-      "gmt_modified": "2026-12-05T23:54:03Z"
+      "gmt_create": "2026-12-07T11:52:23Z",
+      "gmt_modified": "2026-12-07T11:52:23Z"
     }
   ]
 }
